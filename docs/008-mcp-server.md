@@ -214,6 +214,8 @@ flowchart LR
 
 **Reporter と同じ実装で適用する。** 本節の Deck スコープ・capability・write allowlist と §5 のレート制限は、接続ポリシーとして `jot_deck_core::access` にまとまっており、各 tool の引数解釈と返り値の組み立てもそこで行う。Reporter ホスト（`007`）も同じポリシーと操作を使い、Reporter 登録の `deck_ids` / `deny` / `max_writes_per_min` / `allowed_columns` は本節の `JOT_DECK_DECK_ID` / `JOT_DECK_DENY` / `JOT_DECK_MAX_WRITES_PER_MIN` / `JOT_DECK_WRITE_COLUMNS` と同じ意味を持つ。ブリッジが持つのは MCP の枠組み（tool スキーマ・resource・stderr への帰属ログ）だけである。
 
+ただし**設定値の検証は経路ごとに異なる**。Reporter 登録は fail-closed で、未知の capability・0 のレート上限・空の Deck リスト・空の allowlist を保存時にエラーにする。MCP ブリッジは env の書き間違いで起動を止めないよう寛容に解釈する：空の `JOT_DECK_DECK_ID` / `JOT_DECK_WRITE_COLUMNS` は未設定（全 Deck / 全可視カラム）と同じ、`JOT_DECK_DENY` の未知の値は無視、`JOT_DECK_MAX_WRITES_PER_MIN` が正の整数でなければ既定値 120（後の 2 つは stderr に警告する）。MCP で制限を掛けるときは、値が意図どおり解釈されたかを `describe_deck` の実効範囲で確かめる。
+
 除外カラムに対する各 tool の挙動（存在を漏らさない）：
 
 | tool | 除外カラムでの挙動 |

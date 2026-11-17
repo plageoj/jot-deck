@@ -229,6 +229,11 @@ pub fn add_reporter(
     config.to_scope()?;
     let conn = get_conn(&state)?;
     let mut configs = load_configs(&conn)?;
+    if configs.iter().any(|c| c.reporter_id == config.reporter_id) {
+        return Err(CommandError {
+            message: format!("Reporter id already registered: {}", config.reporter_id),
+        });
+    }
     configs.push(config.clone());
     save_configs(&conn, &configs)?;
     Ok(config)

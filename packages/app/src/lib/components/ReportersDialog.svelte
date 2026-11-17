@@ -112,11 +112,13 @@
     columns: Record<string, Column[]>;
     errors: Record<string, string>;
   }> {
-    const results = await Promise.allSettled(decks.map((d) => loadColumns(d.id)));
+    // Snapshot the ids: `decks` can change (a Deck deleted) while loads are pending.
+    const deckIds = decks.map((d) => d.id);
+    const results = await Promise.allSettled(deckIds.map((id) => loadColumns(id)));
     const columns: Record<string, Column[]> = {};
     const errors: Record<string, string> = {};
     results.forEach((result, i) => {
-      const id = decks[i].id;
+      const id = deckIds[i];
       if (result.status === "fulfilled") columns[id] = result.value;
       else errors[id] = `${result.reason}`;
     });
