@@ -1,9 +1,12 @@
 /**
  * Frontend half of the opt-in startup timing trace (see
  * `src-tauri/src/startup_trace.rs`). Marks are wall-clock epoch ms so they line
- * up with the Rust-side marks and with an external launcher's spawn time. The
- * Rust command ignores the report unless `JOT_DECK_STARTUP_TRACE` is set.
+ * up with the Rust-side marks and with an external launcher's spawn time.
+ * Everything here is a no-op unless the Rust side injected the flag below,
+ * which it does only when `JOT_DECK_STARTUP_TRACE` is set.
  */
+
+export const startupTraceEnabled = "__JOT_DECK_STARTUP_TRACE__" in globalThis;
 
 const marks: [string, number][] = [];
 let reported = false;
@@ -13,6 +16,7 @@ function epochNow(): number {
 }
 
 export function markStartup(name: string): void {
+  if (!startupTraceEnabled) return;
   if (!marks.some(([n]) => n === name)) marks.push([name, epochNow()]);
 }
 
@@ -42,7 +46,7 @@ function browserMarks(): [string, number][] {
 }
 
 export async function reportStartup(info: Record<string, unknown>): Promise<void> {
-  if (reported || !("__TAURI_INTERNALS__" in globalThis)) return;
+  if (reported || !startupTraceEnabled) return;
   reported = true;
   try {
     const { invoke } = await import("@tauri-apps/api/core");

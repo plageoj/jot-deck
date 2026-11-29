@@ -476,7 +476,11 @@ fn spawn_external_change_watcher(handle: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     startup_trace::mark("run");
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if startup_trace::enabled() {
+        builder = builder.plugin(startup_trace::plugin());
+    }
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())

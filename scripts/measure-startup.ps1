@@ -68,12 +68,26 @@ for ($i = 1; $i -le $Runs; $i++) {
   }
   Remove-Item Env:JOT_DECK_STARTUP_TRACE
 
-  if (-not (Test-Path $log)) {
+  $raw = if (Test-Path $log) { Get-Content $log -Raw } else { $null }
+  Remove-Item $log -ErrorAction SilentlyContinue
+  if (-not $raw -or -not $raw.Trim()) {
     Write-Warning "run ${i}: no trace within ${TimeoutSec}s (is this a build with startup tracing?)"
     continue
   }
-  $trace = Get-Content $log -Raw | ConvertFrom-Json
-  Remove-Item $log
+  try {
+    $trace = $raw | ConvertFrom-Json
+  } catch {
+    Write-Warning "run ${i}: unreadable trace, skipped ($_)"
+    continue
+  }
+  if ($trace.info.error) {
+    Write-Warning "run ${i}: startup failed, skipped ($($trace.info.error))"
+    continue
+  }
+  if ($null -eq $trace.js.board_painted) {
+    Write-Warning "run ${i}: trace has no board_painted mark, skipped"
+    continue
+  }
 
   $row = [ordered]@{ run = $i }
   foreach ($s in $stages) {
