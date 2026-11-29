@@ -50,6 +50,7 @@ function Get-EpochMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 
 $rows = @()
 for ($i = 1; $i -le $Runs; $i++) {
+  if ($i -gt 1) { Start-Sleep -Milliseconds $PauseMs }
   $log = Join-Path ([IO.Path]::GetTempPath()) "jot-deck-startup-$PID-$i.jsonl"
   Remove-Item $log -ErrorAction SilentlyContinue
   $env:JOT_DECK_STARTUP_TRACE = $log
@@ -97,8 +98,6 @@ for ($i = 1; $i -le $Runs; $i++) {
   $row["columns"] = $trace.info.columns
   $row["cards"] = $trace.info.cards
   $rows += [pscustomobject]$row
-
-  Start-Sleep -Milliseconds $PauseMs
 }
 
 if ($rows.Count -eq 0) { throw "No successful runs." }
