@@ -33,6 +33,14 @@
   import { isWebDemo } from "#lib/webDemo.ts";
   import type { Column, Deck, EditEntry, TrashItem } from "#lib/types.ts";
   import "#lib/styles/theme.css";
+  import {
+    afterNextPaint,
+    markStartup,
+    reportStartup,
+    startupTraceEnabled,
+  } from "#lib/startupTrace.ts";
+
+  markStartup("page_script");
 
   const data = new DeckData();
   const focus = new FocusManager(data);
@@ -170,8 +178,27 @@
     actions.onStartEdit = startCardEdit;
     window.addEventListener("keydown", actions.handleKeydown);
     window.addEventListener("paste", actions.handlePaste);
+    markStartup("mounted");
     await Promise.all([data.init(), settingsStore.load()]);
     if (!pageMounted) return;
+    if (startupTraceEnabled) {
+      if (data.deckLoadError) {
+        // Report the failure so the measurement script rejects the run
+        // instead of timing it as a successful startup.
+        void reportStartup({ error: data.deckLoadError });
+      } else {
+        markStartup("data_loaded");
+        void tick()
+          .then(afterNextPaint)
+          .then(() => {
+            markStartup("board_painted");
+            return reportStartup({
+              columns: data.columns.length,
+              cards: Object.values(data.cardsByColumn).reduce((n, cards) => n + cards.length, 0),
+            });
+          });
+      }
+    }
     // React to writes from other processes (CLI / MCP bridge) on the shared DB.
     void data.watchExternalChanges();
     // Non-blocking and silent on failure (e.g. offline) — a check error only
@@ -601,14 +628,15 @@
 
 {#if focus.showReporters && data.currentDeck}
   <ReportersDialog
-    deckId={data.currentDeck.id}
-    columns={data.columns}
-    listReporters={(deckId) => data.listReporters(deckId)}
+    currentDeckId={data.currentDeck.id}
+    decks={data.decks}
+    loadColumns={(deckId) => data.listDeckColumns(deckId)}
+    listReporters={() => data.listReporters()}
     listRunning={() => data.listRunningReporters()}
-    onAdd={(deckId, config) => data.addReporter(deckId, config)}
-    onUpdate={(deckId, config) => data.updateReporter(deckId, config)}
-    onRemove={(deckId, reporterId) => data.removeReporter(deckId, reporterId)}
-    onStart={(deckId, reporterId) => data.startReporter(deckId, reporterId)}
+    onAdd={(config) => data.addReporter(config)}
+    onUpdate={(config) => data.updateReporter(config)}
+    onRemove={(reporterId) => data.removeReporter(reporterId)}
+    onStart={(reporterId) => data.startReporter(reporterId)}
     onStop={(reporterId) => data.stopReporter(reporterId)}
     onClose={() => (focus.showReporters = false)}
   />

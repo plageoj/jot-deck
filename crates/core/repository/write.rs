@@ -1026,8 +1026,8 @@ mod tests {
         assert_eq!(b.column.description.as_deref(), Some("tasks")); // 変更されない
     }
 
-    // write allowlist があると ensure_column は既存カラムの get だけになり、新規作成は
-    // できない。この挙動は allowlist 節のテストで確認する。
+    // create の不可（write allowlist 明示時）は allowlist 節のテストで担保する
+    // ―― allow_create は scope から導出するようになり、独立引数では作れない。
 
     #[test]
     fn ensure_column_does_not_match_private_same_name() {
