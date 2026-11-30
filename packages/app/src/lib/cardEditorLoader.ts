@@ -18,9 +18,17 @@ export function getLoadedCardEditor(): CardEditor | null {
 }
 
 export function loadCardEditor(): Promise<CardEditor> {
-  loading ??= import("./components/CardEditor.svelte").then((m) => {
-    loaded = m.default;
-    return m.default;
-  });
+  loading ??= import("./components/CardEditor.svelte").then(
+    (m) => {
+      loaded = m.default;
+      return m.default;
+    },
+    (e: unknown) => {
+      // Don't cache the failure (e.g. a redeployed web demo's stale chunk):
+      // the next edit retries the import.
+      loading = null;
+      throw e;
+    },
+  );
   return loading;
 }

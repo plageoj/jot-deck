@@ -183,8 +183,9 @@
       .then(() => {
         markStartup("board_painted");
         // CodeMirror stays out of the startup chunk; fetch it now that the
-        // board is on screen so the first edit doesn't wait on it.
-        void loadCardEditor();
+        // board is on screen so the first edit doesn't wait on it. A failed
+        // preload is retried by the first edit.
+        loadCardEditor().catch(() => {});
         return reportStartup({
           columns: data.columns.length,
           cards: Object.values(data.cardsByColumn).reduce((n, cards) => n + cards.length, 0),

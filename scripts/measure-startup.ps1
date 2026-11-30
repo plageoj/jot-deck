@@ -114,7 +114,8 @@ $table = foreach ($name in $names) {
       for ($r = 0; $r -lt $vals.Count; $r++) { $line["run$($r + 1)"] = $vals[$r] }
       $line["median"] = Get-Median $vals
     } else {
-      $label = [IO.Path]::GetFileNameWithoutExtension($Exe[$e])
+      # Index prefix: A/B builds often share a file name (jot-deck-tauri.exe).
+      $label = "[$e] " + [IO.Path]::GetFileNameWithoutExtension($Exe[$e])
       $present = @($vals | Where-Object { $null -ne $_ } | Sort-Object)
       $line["$label min"] = if ($present.Count) { $present[0] } else { $null }
       $line["$label median"] = Get-Median $vals

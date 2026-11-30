@@ -349,11 +349,16 @@ struct DeckSnapshot {
     tags: Vec<Tag>,
 }
 
-/// One round trip for a board (re)load instead of one invoke per column, and
-/// a consistent view since nothing commits between the reads.
+/// One round trip for a board (re)load instead of one invoke per column. The
+/// reads share one read transaction, so a concurrent MCP / CLI write cannot
+/// land between them (e.g. a card moved across columns showing up twice).
 #[tauri::command]
 fn get_deck_snapshot(state: State<AppState>, deck_id: String) -> CommandResult<DeckSnapshot> {
-    let conn = get_conn(&state)?;
+    let guard = get_conn(&state)?;
+    // Read-only; dropping it at the end just rolls back.
+    let conn = guard
+        .unchecked_transaction()
+        .map_err(jot_deck_core::JotDeckError::from)?;
     let columns = column::get_by_deck_id(&conn, &deck_id)?;
     let cards_by_column = columns
         .iter()

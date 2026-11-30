@@ -69,7 +69,16 @@
   let CardEditor = $state(getLoadedCardEditor());
   $effect(() => {
     if (editing && !CardEditor) {
-      void loadCardEditor().then((component) => (CardEditor = component));
+      const session = editSession;
+      loadCardEditor().then(
+        (component) => (CardEditor = component),
+        async (e: unknown) => {
+          console.error("Failed to load the card editor", e);
+          // Without an editor nothing handles Escape, so leave edit focus
+          // instead of locking the board.
+          if (session && (await handleCancel(session))) handleExit(session);
+        },
+      );
     }
   });
 
