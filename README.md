@@ -11,73 +11,114 @@
 
 [![License: AGPL-3.0](https://img.shields.io/github/license/plageoj/jot-deck)](LICENSE)
 
-**「思考の速度で書き、AIで結晶化させる」**
+**Jot Down. Shape Up.**
 
-Jot Deck は、キーボード操作特化型のローカルファースト・メモアプリです。TweetDeck のようなカラム型 UI で、断片的なアイデアを高速に入力・整理します。将来的には Deck を MCP サーバとして開き、手元の AI エージェント（Claude 等）から読み書きできるようにする予定です。
+Jot Deck is a keyboard-driven, local-first note app. Capture ideas as flat, tweet-sized cards in TweetDeck-style columns — no hierarchy, no lag, no mouse. Then hand the whole deck to your own AI agent over MCP.
 
-## 特徴
+![Jot Deck showing a Writing deck with Inbox, Research and Drafts columns of short cards](packages/web/public/app-screenshot.png)
 
-- **圧倒的な速度** - 起動から約 0.5 秒でボードを表示。スプラッシュ画面も同期待ちもなし。入力遅延ゼロ、数万件のカードでもサクサク動作
-- **思考の断片化** - 140 字程度の「カード」を積み重ねる体験
-- **キーボード完結** - Vim + Twitter 風キーバインドでマウス不要
-- **AI 連携（ローカルファースト・開発予定）** - Deck を MCP サーバとして開き、手元の AI エージェントからナレッジベースとして読み書き
+**[Try it in your browser](https://app.jot-deck.com)** (nothing is saved) · **[Download](#installation)** · **[jot-deck.com](https://jot-deck.com)**
 
-## スクリーンショット
+## Features
 
-<!-- TODO: スクリーンショットを追加 -->
+- **Opens in a blink** — about half a second to your board. No splash screen, no sync spinner, and it stays fast with tens of thousands of cards.
+- **Cards, not documents** — think in ~140-character fragments, not paragraphs.
+- **Keyboard only** — Vim + Twitter-style keybindings (`hjkl`, `o`, `i`, `dd`, `yy`/`p`, …). Press `?` in the app for the full sheet, and rebind anything in Settings.
+- **Open to your agent** — a bundled MCP server lets the AI agent you already use (Claude Desktop, Claude Code, any MCP client) search, read and write your decks. Columns marked private stay invisible.
+- **Local-first, always** — SQLite on your disk. No account, no cloud, no telemetry.
+- **Reporters** *(in development)* — stream live input such as meeting transcripts, webhooks and agent logs into columns as short cards.
 
-## 技術スタック
+## Installation
 
-| レイヤー | 技術 |
+Download the installer for your OS from [GitHub Releases](https://github.com/plageoj/jot-deck/releases).
+
+| OS | Formats |
 |:---|:---|
-| App Shell | Tauri v2 |
-| Backend | Rust |
-| Frontend | Svelte + TypeScript |
-| Database | SQLite (FTS5) |
-| Editor | CodeMirror 6 (Vim モード) |
+| Windows | `.exe` installer / `.msi` (Windows 10 and 11, 64-bit) |
+| macOS | `.dmg` (universal: Apple Silicon and Intel) |
+| Linux | `.AppImage` / `.deb` (x86_64) |
 
-## インストール
+Once installed, the app notifies you on launch when a new version is available. Accept it, and the update is downloaded and applied on restart.
 
-[GitHub Releases](https://github.com/plageoj/jot-deck/releases) から OS に合ったインストーラをダウンロードしてください。
+### Preview channel
 
-| OS | フォーマット |
-|:---|:---|
-| Windows | `.msi` |
-| macOS | `.dmg`（Apple Silicon / Intel ユニバーサル） |
-| Linux | `.AppImage` |
+Jot Deck is currently distributed through the [Preview channel](https://github.com/plageoj/jot-deck/releases/tag/preview), which is rebuilt from every merge to `main`. Preview installs as a **separate app** from Production (its own identifier and data directory), so you can try new features without touching your Production data. Data is not migrated between the two channels; copy it by hand if you need to.
 
-インストール後、新しいバージョンがリリースされるとアプリ起動時に通知が表示されます。承諾するとダウンロード→再起動して更新が適用されます。
+### Code signing
 
-### Preview チャンネル
+Builds are not code-signed yet. Windows SmartScreen and macOS Gatekeeper will warn you on first launch; choose to run the app anyway.
 
-次期バージョンを先行して試したい場合は、[`preview` リリース](https://github.com/plageoj/jot-deck/releases/tag/preview) から Preview 版をインストールできます。Preview は **Production とは別のアプリ**（別 identifier・別データディレクトリ）としてインストールされるため、本番のデータを壊さずに新機能を検証できます。
+## Connecting an AI agent (MCP)
 
-なお、Production / Preview 間のデータ移行は提供していません。Preview で使ったデータを Production で利用したい場合は手動でのコピーが必要です。
+Jot Deck runs no AI of its own. It ships an MCP server (`jot-deck-mcp`) as a sidecar, so any MCP-capable client can work directly on your decks — no API keys, no second bill.
 
-### Code signing について
+1. In the app, open the Deck switcher (`Ctrl+P`) and choose **Copy MCP server config**.
+2. Paste the snippet into your client's `mcpServers` config.
 
-現状、コード署名は導入していません。Windows では SmartScreen、macOS では Gatekeeper の警告が表示されますが、信頼して実行してください。
-
-## 開発
-
-```bash
-# 依存関係のインストール
-pnpm install
-
-# 開発サーバー起動
-pnpm dev
-
-# ビルド
-pnpm build
+```json
+{
+  "mcpServers": {
+    "jot-deck": {
+      "command": "/path/to/jot-deck-mcp"
+    }
+  }
+}
 ```
 
-## ドキュメント
+The copied snippet already contains the real path. By default the agent can reach every deck; limit it with `JOT_DECK_DECK_ID` (comma-separated deck ids) and restrict writes with `JOT_DECK_DENY` or `JOT_DECK_WRITE_COLUMNS`. See [docs/008-mcp-server.md](docs/008-mcp-server.md) for the tools and all options.
 
-- [基本設計書](docs/000-spec.md)
-- [キーバインド仕様](docs/001-keybindings.md)
-- [データ構造](docs/002-data-structure.md)
-- [開発ロードマップ](docs/003-roadmap.md)
+## Tech stack
 
-## ライセンス
+| Layer | Technology |
+|:---|:---|
+| App shell | Tauri v2 |
+| Backend | Rust |
+| Frontend | Svelte 5 + TypeScript |
+| Database | SQLite (FTS5) |
+| Editor | CodeMirror 6 (optional Vim mode) |
+| Agent bridge | MCP over stdio (bundled sidecar) |
+
+## Development
+
+Requires Node.js with pnpm and a Rust toolchain (plus the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS).
+
+```bash
+pnpm install                     # Install dependencies
+pnpm tauri dev                   # Run the desktop app
+pnpm dev                         # Run only the frontend in a browser (WASM SQLite, nothing persisted)
+pnpm tauri build                 # Build the desktop app
+
+pnpm --filter app check          # Type check
+pnpm --filter app test:run       # Frontend unit tests
+pnpm --filter app test:e2e       # Playwright E2E tests
+cargo test -p jot-deck-core -p jot-deck-mcp -p jot-deck-reporter-host  # Rust tests
+```
+
+### Repository layout
+
+| Path | Contents |
+|:---|:---|
+| `packages/app/` | Tauri app (SvelteKit frontend + Rust bridge) |
+| `packages/web/` | Landing page ([jot-deck.com](https://jot-deck.com), Astro) |
+| `crates/core/` | Core library: SQLite/FTS5 database, models, repositories |
+| `crates/mcp/` | stdio MCP server |
+| `crates/reporter-host/` | Reporter host (JSON-RPC dispatch for Reporters) |
+
+## Documentation
+
+Design documents live in [`docs/`](docs/) (written in Japanese).
+
+- [Core specification](docs/000-spec.md)
+- [Keybindings](docs/001-keybindings.md)
+- [Data structure](docs/002-data-structure.md)
+- [Roadmap](docs/003-roadmap.md)
+- [E2E testing](docs/004-e2e-testing.md)
+- [Release process](docs/005-release.md)
+- [Tutorial](docs/006-tutorial.md)
+- [Reporter protocol](docs/007-reporter-protocol.md)
+- [MCP server](docs/008-mcp-server.md)
+- [Web demo](docs/009-web-demo.md)
+
+## License
 
 [AGPL-3.0](LICENSE)
