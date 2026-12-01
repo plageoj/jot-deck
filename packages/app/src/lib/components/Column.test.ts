@@ -217,6 +217,34 @@ describe("Column in-place description edit", () => {
     expect(onDescriptionDraftChange).toHaveBeenLastCalledWith("😀".repeat(140));
   });
 
+  it("lets a longer stored description be shortened without cutting more", async () => {
+    const onDescriptionDraftChange = vi.fn();
+    const legacy = "a".repeat(200);
+    const { container } = render(Column, {
+      props: {
+        column,
+        cards: [],
+        renameDraft: "Inbox",
+        descriptionDraft: legacy,
+        renameField: "description",
+        renameFocusRequest: 1,
+        onDescriptionDraftChange,
+      },
+    });
+    const input = container.querySelector<HTMLInputElement>("input.column-description-input")!;
+    input.value = "a".repeat(199);
+    input.setSelectionRange(100, 100);
+    await fireEvent.input(input);
+    expect(input.value).toBe("a".repeat(199));
+    expect(onDescriptionDraftChange).toHaveBeenLastCalledWith("a".repeat(199));
+
+    // Typing into it is still blocked, since the value stays over the limit.
+    input.value = `${"a".repeat(100)}b${"a".repeat(99)}`;
+    input.setSelectionRange(101, 101);
+    await fireEvent.input(input);
+    expect(input.value).toBe("a".repeat(199));
+  });
+
   it("drops the excess just typed before the caret, keeping the text after it", async () => {
     const { descriptionInput, onDescriptionDraftChange } = renderEditing();
     descriptionInput.value = `${"a".repeat(70)}XY${"b".repeat(70)}`;
