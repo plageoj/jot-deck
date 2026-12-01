@@ -5,7 +5,8 @@
 // suffix (e.g. jot-deck-mcp-x86_64-unknown-linux-gnu). This script compiles the
 // `jot-deck-mcp` workspace member and copies the result into
 // packages/app/src-tauri/binaries/ with the correct suffix so the bundler picks
-// it up. Run automatically from tauri.conf.json's beforeBuildCommand (release)
+// it up, once under each release channel's sidecar name (SIDECAR_NAMES below).
+// Run automatically from tauri.conf.json's beforeBuildCommand (release)
 // and beforeDevCommand (`--debug`, so `tauri dev` reuses the debug dependency
 // artifacts instead of compiling every dependency a second time in release).
 //
@@ -59,11 +60,29 @@ function buildForTriple(triple) {
   return join(builtDir, `jot-deck-mcp${exeSuffix}`);
 }
 
+// One name per release channel, matching bundle.externalBin in tauri.conf.json
+// (Production) and tauri.conf.preview.json (Preview). The channels install side
+// by side, so their sidecars need distinct file names (e.g. both land in
+// /usr/bin on Linux). The script can't tell which config the build merges, so
+// it stages the same binary under both names.
+const SIDECAR_NAMES = ["jot-deck-mcp", "jot-deck-preview-mcp"];
+
+// Copy one built binary into the staging dir under every channel's sidecar
+// name. externalBin requires the sidecar to be executable; copyFileSync output
+// inherits the process umask, so restore the executable bit on Unix targets.
+function stage(builtBin, stageTriple) {
+  for (const name of SIDECAR_NAMES) {
+    const dest = join(destDir, `${name}-${stageTriple}${exeSuffix}`);
+    copyFileSync(builtBin, dest);
+    if (!isWindows) chmodSync(dest, 0o755);
+    console.log(`[sidecar] staged ${dest}`);
+  }
+}
+
 const requestedTriple = process.env.TAURI_ENV_TARGET_TRIPLE;
 const triple = requestedTriple || hostTriple();
 const isWindows = triple.includes("windows");
 const exeSuffix = isWindows ? ".exe" : "";
-const destBin = join(destDir, `jot-deck-mcp-${triple}${exeSuffix}`);
 const targetDir = targetDirectory();
 
 mkdirSync(destDir, { recursive: true });
@@ -79,22 +98,13 @@ if (triple === "universal-apple-darwin") {
   const arches = ["x86_64-apple-darwin", "aarch64-apple-darwin"];
   const builtBins = arches.map((arch) => {
     const builtBin = buildForTriple(arch);
-    const archDestBin = join(destDir, `jot-deck-mcp-${arch}`);
-    copyFileSync(builtBin, archDestBin);
-    chmodSync(archDestBin, 0o755);
-    console.log(`[sidecar] staged ${archDestBin}`);
+    stage(builtBin, arch);
     return builtBin;
   });
-  console.log(`[sidecar] lipo -create ${builtBins.join(" ")} -output ${destBin}`);
-  execFileSync("lipo", ["-create", ...builtBins, "-output", destBin]);
-  chmodSync(destBin, 0o755);
-  console.log(`[sidecar] staged ${destBin}`);
+  const universalBin = join(targetDir, "universal-apple-darwin-jot-deck-mcp");
+  console.log(`[sidecar] lipo -create ${builtBins.join(" ")} -output ${universalBin}`);
+  execFileSync("lipo", ["-create", ...builtBins, "-output", universalBin]);
+  stage(universalBin, triple);
 } else {
-  const builtBin = buildForTriple(requestedTriple);
-  copyFileSync(builtBin, destBin);
-
-  // externalBin requires the sidecar to be executable; copyFileSync output
-  // inherits the process umask, so restore the executable bit on Unix targets.
-  if (!isWindows) chmodSync(destBin, 0o755);
-  console.log(`[sidecar] staged ${destBin}`);
+  stage(buildForTriple(requestedTriple), triple);
 }
