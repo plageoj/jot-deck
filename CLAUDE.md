@@ -74,7 +74,8 @@ Speaks JSON-RPC 2.0 over stdio. Read tools: `list_decks`, `describe_deck`, `list
 `move_card`, `delete_card`, `ensure_column`, `update_column`, `move_column`.
 Spawned by an MCP host (Claude Desktop / Claude Code)
 via its `mcpServers` config. In production the bridge ships as a Tauri sidecar
-(`externalBin`); the GUI Deck switcher generates a paste-ready config snippet ("Copy MCP
+(`externalBin`) named per channel (`jot-deck-mcp` / `jot-deck-preview-mcp`, so both channels
+install side by side on Linux; the Preview main binary is `jot-deck-preview`); the GUI Deck switcher generates a paste-ready config snippet ("Copy MCP
 server config") that sets `JOT_DECK_DB_PATH` to the DB the GUI itself opened (so the Preview
 channel's `com.jot-deck.app.preview` DB is reached too) under a per-channel server name
 (`jot-deck` / `jot-deck-preview`), and can also copy just the deck id ("Deck id").
