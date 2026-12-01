@@ -59,6 +59,11 @@ describe("TauriBackend reporter surface", () => {
     });
   });
 
+  it("loads a deck's columns, cards, and tags in one snapshot command", async () => {
+    await backend.getDeckSnapshot("deck-1");
+    expect(invoke).toHaveBeenCalledWith("get_deck_snapshot", { deckId: "deck-1" });
+  });
+
   it("lists running reporters", async () => {
     await backend.listRunningReporters();
     expect(invoke).toHaveBeenCalledWith("list_running_reporters");
