@@ -1,13 +1,15 @@
 # Jot Deck
 
-[![CI](https://github.com/plageoj/jot-deck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/plageoj/jot-deck/actions/workflows/ci.yml)
-[![Release (Preview)](https://github.com/plageoj/jot-deck/actions/workflows/release-preview.yml/badge.svg?branch=main)](https://github.com/plageoj/jot-deck/actions/workflows/release-preview.yml)
 [![Version](https://img.shields.io/github/package-json/v/plageoj/jot-deck?filename=packages%2Fapp%2Fpackage.json)](https://github.com/plageoj/jot-deck/releases)
+[![Release (Preview)](https://github.com/plageoj/jot-deck/actions/workflows/release-preview.yml/badge.svg?branch=main)](https://github.com/plageoj/jot-deck/actions/workflows/release-preview.yml)
+[![Release (Production)](https://github.com/plageoj/jot-deck/actions/workflows/release-production.yml/badge.svg)](https://github.com/plageoj/jot-deck/actions/workflows/release-production.yml)
+
+[![Tests](https://github.com/plageoj/jot-deck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/plageoj/jot-deck/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/plageoj/jot-deck/branch/main/graph/badge.svg)](https://codecov.io/gh/plageoj/jot-deck)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=plageoj_jot-deck&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=plageoj_jot-deck)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=plageoj_jot-deck&metric=coverage)](https://sonarcloud.io/summary/new_code?id=plageoj_jot-deck)
+
 [![License: AGPL-3.0](https://img.shields.io/github/license/plageoj/jot-deck)](LICENSE)
-[![Website](https://img.shields.io/website?url=https%3A%2F%2Fjot-deck.com&label=jot-deck.com)](https://jot-deck.com)
 
 **「思考の速度で書き、AIで結晶化させる」**
 
