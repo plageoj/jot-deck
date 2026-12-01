@@ -499,8 +499,20 @@ export class DeckData {
     return this.db.listRunningReporters();
   }
 
-  private async editColumnImpl(id: string, changes: ColumnRenameChanges): Promise<Column> {
-    const updated = await this.db.updateColumn(id, changes.name, changes.description);
+  /** `restore` marks an undo / redo: it writes back values the column had
+   * before, so a description over the length limit can be restored too. */
+  private async editColumnImpl(
+    id: string,
+    changes: ColumnRenameChanges,
+    restore = false,
+  ): Promise<Column> {
+    const updated = await this.db.updateColumn(
+      id,
+      changes.name,
+      changes.description,
+      undefined,
+      restore,
+    );
     this.columns = this.columns.map((c) => (c.id === id ? updated : c));
     return updated;
   }
@@ -534,10 +546,10 @@ export class DeckData {
           this.history.push(
             {
               undo: async () => {
-                await this.editColumnImpl(id, before);
+                await this.editColumnImpl(id, before, true);
               },
               redo: async () => {
-                await this.editColumnImpl(id, after);
+                await this.editColumnImpl(id, after, true);
               },
             },
             generation,

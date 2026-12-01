@@ -322,10 +322,16 @@
     deletingDeck = deck;
   }
 
-  function handleRenameColumn(column: Column, field: ColumnRenameField = "name") {
+  /** Opens the header edit, or refocuses it when already open for `column`.
+   * Without a `field`, a refocus returns to the input last used. */
+  function handleRenameColumn(column: Column, field?: ColumnRenameField) {
     const current = columnRename;
     if (current?.columnId === column.id) {
-      columnRename = { ...current, field, focusRequest: current.focusRequest + 1 };
+      columnRename = {
+        ...current,
+        field: field ?? current.field,
+        focusRequest: current.focusRequest + 1,
+      };
       return;
     }
     commitColumnRename();
@@ -338,7 +344,7 @@
       originalDescription: column.description ?? "",
       draft: column.name,
       descriptionDraft: column.description ?? "",
-      field,
+      field: field ?? "name",
       focusRequest: 1,
     };
   }

@@ -45,11 +45,14 @@ export interface DatabaseBackend {
   getColumnsByDeck(deckId: string): Promise<Column[]>;
   getColumn(id: string): Promise<Column>;
   createColumn(params: CreateColumnParams): Promise<Column>;
+  /** `description: ""` clears it. `restore` marks an undo / redo writing back
+   * a value the column had before, which skips the description length limit. */
   updateColumn(
     id: string,
     name?: string,
     description?: string,
-    isPrivate?: boolean
+    isPrivate?: boolean,
+    restore?: boolean
   ): Promise<Column>;
   moveColumn(id: string, position: number): Promise<Column>;
   deleteColumn(id: string): Promise<void>;

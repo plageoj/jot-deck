@@ -140,6 +140,33 @@
     if (input) focusAndSelectOnce(input);
   });
 
+  // Native `maxlength` counts UTF-16 units, which would halve the limit for
+  // emoji; count code points like the core does. Like `maxlength`, drop the
+  // excess from the text just typed or pasted (before the caret), not the tail.
+  function limitDescription(input: HTMLInputElement) {
+    const excess = [...input.value].length - MAX_COLUMN_DESCRIPTION_LENGTH;
+    if (excess <= 0) return;
+    const caret = input.selectionStart ?? input.value.length;
+    const before = [...input.value.slice(0, caret)];
+    const head = before.slice(0, Math.max(0, before.length - excess)).join("");
+    const value = [...head + input.value.slice(caret)]
+      .slice(0, MAX_COLUMN_DESCRIPTION_LENGTH)
+      .join("");
+    input.value = value;
+    input.setSelectionRange(head.length, head.length);
+  }
+
+  function handleDescriptionInput(e: Event & { currentTarget: HTMLInputElement }) {
+    // Leave an IME composition alone; the limit applies when it ends.
+    if (!(e instanceof InputEvent && e.isComposing)) limitDescription(e.currentTarget);
+    onDescriptionDraftChange?.(e.currentTarget.value);
+  }
+
+  function handleDescriptionCompositionEnd(e: CompositionEvent & { currentTarget: HTMLInputElement }) {
+    limitDescription(e.currentTarget);
+    onDescriptionDraftChange?.(e.currentTarget.value);
+  }
+
   function handleRenameKeydown(e: KeyboardEvent) {
     // Enter that confirms an IME composition must not commit the rename.
     if (e.isComposing || e.keyCode === 229) return;
@@ -198,12 +225,12 @@
             class="column-description-input"
             type="text"
             value={descriptionDraft}
-            maxlength={MAX_COLUMN_DESCRIPTION_LENGTH}
             placeholder="Description: what goes in this column"
             aria-label="Column description"
             spellcheck="false"
             autocomplete="off"
-            oninput={(e) => onDescriptionDraftChange?.(e.currentTarget.value)}
+            oninput={handleDescriptionInput}
+            oncompositionend={handleDescriptionCompositionEnd}
             onfocus={() => onRenameFieldChange?.("description")}
             onkeydown={handleRenameKeydown}
           />

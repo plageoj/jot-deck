@@ -610,12 +610,17 @@ pub fn update_column(
 ) -> Result<Column> {
     // 改名する場合は ensure_column と同じ正規化・空名拒否を適用する。
     let name = name.map(normalize_column_name).transpose()?;
-    if let Some(Some(description)) = description {
-        validate_column_description(description)?;
-    }
     let tx = write_tx(conn)?;
     ensure_column_writable(&tx, deck_id, column_id, scope)?;
-    let before = column_attrs(&column::get_by_id(&tx, column_id)?);
+    let current = column::get_by_id(&tx, column_id)?;
+    // 上限は書き換えるときだけ効く。保存済みと同じ説明（上限より長い既存の値を含む）の
+    // 再送は通し、ほかの変更（改名など）を巻き添えで拒否しない。
+    if let Some(Some(description)) = description {
+        if current.description.as_deref() != Some(description) {
+            validate_column_description(description)?;
+        }
+    }
+    let before = column_attrs(&current);
     let updated = column::update(&tx, column_id, name, description, private)?;
     record_change(
         &tx,
@@ -1143,6 +1148,22 @@ mod tests {
         // Clearing is always allowed.
         let cleared = update_column(&f.conn, &f.deck_id, &f.public_col, None, Some(None), None, &sc(), &au()).unwrap();
         assert!(cleared.description.is_none());
+    }
+
+    #[test]
+    fn unchanged_legacy_description_does_not_block_other_updates() {
+        let f = setup();
+        // A description stored before the limit existed.
+        let legacy = "a".repeat(query::MAX_COLUMN_DESCRIPTION_LENGTH + 1);
+        column::update(&f.conn, &f.public_col, None, Some(Some(&legacy)), None).unwrap();
+
+        let renamed = update_column(&f.conn, &f.deck_id, &f.public_col, Some("Renamed"), Some(Some(&legacy)), None, &sc(), &au()).unwrap();
+        assert_eq!(renamed.name, "Renamed");
+        assert_eq!(renamed.description.as_deref(), Some(legacy.as_str()));
+
+        let other = "b".repeat(query::MAX_COLUMN_DESCRIPTION_LENGTH + 1);
+        let err = update_column(&f.conn, &f.deck_id, &f.public_col, None, Some(Some(&other)), None, &sc(), &au()).unwrap_err();
+        assert!(matches!(err, JotDeckError::InvalidOperation(_)));
     }
 
     #[test]

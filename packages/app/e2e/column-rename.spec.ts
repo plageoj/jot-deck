@@ -86,19 +86,17 @@ test.describe("Column rename in the header", () => {
     await expect(page.locator(".column.focused .column-description")).toHaveCount(0);
   });
 
-  test("a description over 140 characters is not saved", async ({ page }) => {
+  test("a description over 140 characters is cut to 140 before saving", async ({ page }) => {
     await page.keyboard.press("r");
     await page.keyboard.press("Tab");
     const descriptionInput = page.locator(".column.focused .column-description-input");
-    // Bypass the input's maxlength to reach the backend's own check.
-    await descriptionInput.evaluate((el, value) => {
-      const input = el as HTMLInputElement;
-      input.value = value;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }, "a".repeat(141));
+    await descriptionInput.fill("😀".repeat(141));
+    // Counted in code points: 140 emoji fit although they are 280 UTF-16 units.
+    await expect(descriptionInput).toHaveValue("😀".repeat(140));
     await page.keyboard.press("Enter");
 
-    await expect(descriptionInput).toHaveCount(0);
-    await expect(page.locator(".column.focused .column-description")).toHaveCount(0);
+    await expect(page.locator(".column.focused .column-description")).toHaveText(
+      "😀".repeat(140),
+    );
   });
 });

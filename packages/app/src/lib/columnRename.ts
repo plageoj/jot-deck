@@ -63,8 +63,12 @@ export function columnRenameToCommit(
   const changes: ColumnRenameChanges = {};
   const name = rename.draft.trim();
   if (name && name !== rename.originalName) changes.name = name;
-  // The input cannot hold a line break, but a value set programmatically could.
-  const description = rename.descriptionDraft.replace(/\s*[\r\n]+\s*/g, " ").trim();
-  if (description !== rename.originalDescription) changes.description = description;
+  // An untouched draft keeps the stored text as is, even one that predates the
+  // limit. An edited one is normalized: the input cannot hold a line break,
+  // but a value set programmatically could.
+  if (rename.descriptionDraft !== rename.originalDescription) {
+    const description = rename.descriptionDraft.replace(/\s*[\r\n]+\s*/g, " ").trim();
+    if (description !== rename.originalDescription) changes.description = description;
+  }
   return Object.keys(changes).length > 0 ? changes : null;
 }

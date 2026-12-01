@@ -57,13 +57,15 @@ export class TauriBackend implements DatabaseBackend {
     id: string,
     name?: string,
     description?: string,
-    isPrivate?: boolean
+    isPrivate?: boolean,
+    restore?: boolean
   ): Promise<Column> {
     return invoke<Column>("update_column", {
       id,
       name,
       description,
       private: isPrivate,
+      restore,
     });
   }
 

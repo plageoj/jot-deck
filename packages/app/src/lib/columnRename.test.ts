@@ -58,6 +58,15 @@ describe("columnRenameToCommit", () => {
     ).toEqual({ description: "one two three" });
   });
 
+  it("leaves an untouched stored description alone on a name-only edit", () => {
+    const rename: ColumnRename = {
+      ...makeRename("Later"),
+      originalDescription: " one\ntwo ",
+      descriptionDraft: " one\ntwo ",
+    };
+    expect(columnRenameToCommit(rename, "deck-a", deckAColumns)).toEqual({ name: "Later" });
+  });
+
   it("skips a column no longer in the current deck", () => {
     expect(columnRenameToCommit(makeRename("Later"), "deck-a", [])).toBeNull();
   });

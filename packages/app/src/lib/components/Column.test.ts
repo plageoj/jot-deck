@@ -205,10 +205,25 @@ describe("Column in-place description edit", () => {
     };
   }
 
-  it("shows a description input limited to 140 characters", () => {
-    const { descriptionInput } = renderEditing();
+  it("limits the description to 140 code points, not UTF-16 units", async () => {
+    const { descriptionInput, onDescriptionDraftChange } = renderEditing();
     expect(descriptionInput.value).toBe("Raw ideas");
-    expect(descriptionInput.maxLength).toBe(140);
+
+    await fireEvent.input(descriptionInput, { target: { value: "😀".repeat(140) } });
+    expect(onDescriptionDraftChange).toHaveBeenLastCalledWith("😀".repeat(140));
+
+    await fireEvent.input(descriptionInput, { target: { value: "😀".repeat(141) } });
+    expect(descriptionInput.value).toBe("😀".repeat(140));
+    expect(onDescriptionDraftChange).toHaveBeenLastCalledWith("😀".repeat(140));
+  });
+
+  it("drops the excess just typed before the caret, keeping the text after it", async () => {
+    const { descriptionInput, onDescriptionDraftChange } = renderEditing();
+    descriptionInput.value = `${"a".repeat(70)}XY${"b".repeat(70)}`;
+    descriptionInput.setSelectionRange(72, 72);
+    await fireEvent.input(descriptionInput);
+    expect(onDescriptionDraftChange).toHaveBeenLastCalledWith(`${"a".repeat(70)}${"b".repeat(70)}`);
+    expect(descriptionInput.selectionStart).toBe(70);
   });
 
   it("opens with the description focused and selected when requested", () => {

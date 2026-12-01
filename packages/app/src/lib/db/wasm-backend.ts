@@ -311,7 +311,8 @@ export class WasmBackend implements DatabaseBackend {
     id: string,
     name?: string,
     description?: string,
-    isPrivate?: boolean
+    isPrivate?: boolean,
+    restore?: boolean
   ): Promise<Column> {
     await this.init();
     const db = this.ensureDb();
@@ -326,8 +327,9 @@ export class WasmBackend implements DatabaseBackend {
         : description === ""
           ? null
           : description;
-    // Same limit as the Tauri command: a stored description passes unchanged.
-    if (newDescription !== null && newDescription !== current.description) {
+    // Same limit as the Tauri command: a stored description passes unchanged,
+    // and an undo / redo (`restore`) may write back an over-limit one.
+    if (!restore && newDescription !== null && newDescription !== current.description) {
       const error = columnDescriptionError(newDescription);
       if (error) throw new Error(error);
     }
