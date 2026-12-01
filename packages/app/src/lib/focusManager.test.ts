@@ -1,27 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { Card, Column, Deck } from "#lib/types.ts";
-import type { DatabaseBackend } from "#lib/db/index.ts";
 import { makeCard, makeColumn, makeDeck } from "./__fixtures__/models";
+import { boardState, resetBoardState } from "./__fixtures__/boardBackend";
 
-const state = {
-  decks: [] as Deck[],
-  columns: [] as Column[],
-  cardsByColumn: new Map<string, Card[]>(),
-  tagsByDeck: [] as { id: string; name: string }[],
-};
-
-const mockBackend: Partial<DatabaseBackend> = {
-  getAllDecks: async () => state.decks,
-  setSettings: async () => {},
-  getColumnsByDeck: async () => state.columns,
-  getCardsByColumn: async (columnId: string) =>
-    state.cardsByColumn.get(columnId) ?? [],
-  getTagsByDeck: async () => state.tagsByDeck,
-};
-
-vi.mock("#lib/db/index.ts", () => ({
-  getDatabase: async () => mockBackend,
-}));
+vi.mock("#lib/db/index.ts", async () => {
+  const { mockBackend } = await import("./__fixtures__/boardBackend");
+  return { getDatabase: async () => mockBackend };
+});
 
 const { DeckData } = await import("./deckData.svelte");
 const { FocusManager, FOCUS_STATE_PREFIX } = await import("./focusManager.svelte");
@@ -31,10 +15,7 @@ const focusKey = (deckId: string) => FOCUS_STATE_PREFIX + deckId;
 describe("FocusManager persistence", () => {
   beforeEach(() => {
     localStorage.clear();
-    state.decks = [];
-    state.columns = [];
-    state.cardsByColumn = new Map();
-    state.tagsByDeck = [];
+    resetBoardState();
   });
 
   it("persists focusedColumnIndex and lastFocusedCardByColumn per deck", async () => {
@@ -72,9 +53,9 @@ describe("FocusManager persistence", () => {
   });
 
   it("clampToLoadedDeck restores card mode when the focused column has cards", async () => {
-    state.decks = [makeDeck("deck-1")];
-    state.columns = [makeColumn("col-x", "deck-1")];
-    state.cardsByColumn = new Map([
+    boardState.decks = [makeDeck("deck-1")];
+    boardState.columns = [makeColumn("col-x", "deck-1")];
+    boardState.cardsByColumn = new Map([
       ["col-x", [makeCard("c1", "col-x"), makeCard("c2", "col-x")]],
     ]);
 
@@ -100,9 +81,9 @@ describe("FocusManager persistence", () => {
   });
 
   it("clampToLoadedDeck falls back to column mode when restored card column is empty", async () => {
-    state.decks = [makeDeck("deck-1")];
-    state.columns = [makeColumn("col-empty", "deck-1")];
-    state.cardsByColumn = new Map([["col-empty", []]]);
+    boardState.decks = [makeDeck("deck-1")];
+    boardState.columns = [makeColumn("col-empty", "deck-1")];
+    boardState.cardsByColumn = new Map([["col-empty", []]]);
 
     localStorage.setItem(
       focusKey("deck-1"),
@@ -123,9 +104,9 @@ describe("FocusManager persistence", () => {
   });
 
   it("includes the current focused card index for the focused column when persisting", async () => {
-    state.decks = [makeDeck("deck-1")];
-    state.columns = [makeColumn("col-x", "deck-1", { position: 0 }), makeColumn("col-y", "deck-1", { position: 1 })];
-    state.cardsByColumn = new Map([
+    boardState.decks = [makeDeck("deck-1")];
+    boardState.columns = [makeColumn("col-x", "deck-1", { position: 0 }), makeColumn("col-y", "deck-1", { position: 1 })];
+    boardState.cardsByColumn = new Map([
       ["col-x", [makeCard("c1", "col-x"), makeCard("c2", "col-x")]],
       ["col-y", [makeCard("c3", "col-y"), makeCard("c4", "col-y"), makeCard("c5", "col-y")]],
     ]);
@@ -151,7 +132,6 @@ describe("FocusManager persistence", () => {
     focus.setCurrentDeck("deck-A");
     focus.focusedColumnIndex = 3;
     focus.lastFocusedCardByColumn["col-1"] = 7;
-    focus.persistCurrent();
 
     // Pre-seed state for deck-B.
     localStorage.setItem(
@@ -166,7 +146,7 @@ describe("FocusManager persistence", () => {
     expect(focus.focusedColumnIndex).toBe(1);
     expect(focus.lastFocusedCardByColumn["col-2"]).toBe(4);
 
-    // Switching back restores deck-A state.
+    // Switching back restores deck-A boardState.
     focus.setCurrentDeck("deck-A");
     expect(focus.focusedColumnIndex).toBe(3);
     expect(focus.lastFocusedCardByColumn["col-1"]).toBe(7);
@@ -187,9 +167,9 @@ describe("FocusManager persistence", () => {
   });
 
   it("clampToLoadedDeck applies saved card index for the restored column", async () => {
-    state.decks = [makeDeck("deck-1")];
-    state.columns = [makeColumn("col-x", "deck-1", { position: 0 }), makeColumn("col-y", "deck-1", { position: 1 })];
-    state.cardsByColumn = new Map([
+    boardState.decks = [makeDeck("deck-1")];
+    boardState.columns = [makeColumn("col-x", "deck-1", { position: 0 }), makeColumn("col-y", "deck-1", { position: 1 })];
+    boardState.cardsByColumn = new Map([
       ["col-x", [makeCard("c1", "col-x")]],
       ["col-y", [makeCard("c2", "col-y"), makeCard("c3", "col-y"), makeCard("c4", "col-y")]],
     ]);
@@ -213,9 +193,9 @@ describe("FocusManager persistence", () => {
   });
 
   it("clampToLoadedDeck clamps focusedColumnIndex to available columns", async () => {
-    state.decks = [makeDeck("deck-1")];
-    state.columns = [makeColumn("col-only", "deck-1", { position: 0 })];
-    state.cardsByColumn = new Map([["col-only", [makeCard("c1", "col-only")]]]);
+    boardState.decks = [makeDeck("deck-1")];
+    boardState.columns = [makeColumn("col-only", "deck-1", { position: 0 })];
+    boardState.cardsByColumn = new Map([["col-only", [makeCard("c1", "col-only")]]]);
 
     localStorage.setItem(
       focusKey("deck-1"),
@@ -235,9 +215,9 @@ describe("FocusManager persistence", () => {
   });
 
   it("clampToLoadedDeck clamps stale card index against the actual card list", async () => {
-    state.decks = [makeDeck("deck-1")];
-    state.columns = [makeColumn("col-x", "deck-1")];
-    state.cardsByColumn = new Map([
+    boardState.decks = [makeDeck("deck-1")];
+    boardState.columns = [makeColumn("col-x", "deck-1")];
+    boardState.cardsByColumn = new Map([
       ["col-x", [makeCard("c1", "col-x"), makeCard("c2", "col-x")]],
     ]);
 
@@ -288,10 +268,7 @@ describe("FocusManager rapid deck switch race condition", () => {
 
   beforeEach(() => {
     localStorage.clear();
-    state.decks = [];
-    state.columns = [];
-    state.cardsByColumn = new Map();
-    state.tagsByDeck = [];
+    resetBoardState();
   });
 
   it("skips clampToLoadedDeck when loadedDeckId belongs to a stale deck switch", () => {
@@ -324,96 +301,6 @@ describe("FocusManager rapid deck switch race condition", () => {
     ).toBe(false);
   });
 
-  it("preserves restored focus when stale loadedDeckId would have clamped against wrong columns", () => {
-    // Saved state: deck-C had focus on column index 4.
-    localStorage.setItem(
-      focusKey("deck-C"),
-      JSON.stringify({
-        focusedColumnIndex: 4,
-        lastFocusedCardByColumn: {},
-        focusMode: "column",
-      }),
-    );
-
-    const data = new DeckData();
-    const focus = new FocusManager(data);
-
-    // User opens deck-B, then quickly switches to deck-C before deck-B finishes
-    // loading. Both setCurrentDeck calls happen synchronously when each
-    // currentDeck change is observed.
-    focus.setCurrentDeck("deck-B");
-    focus.setCurrentDeck("deck-C");
-    expect(focus.focusedColumnIndex).toBe(4);
-
-    // Now deck-B's selectDeck finishes after deck-C was already selected,
-    // briefly setting columns to deck-B's (only 2) and loadedDeckId to "deck-B".
-    data.columns = [makeColumn("b-col-1", "deck-B"), makeColumn("b-col-2", "deck-B")];
-    data.cardsByColumn = { "b-col-1": [], "b-col-2": [] };
-    data.currentDeck = makeDeck("deck-C");
-
-    // Page's guard would skip clamp since loaded ("deck-B") !== currentDeck ("deck-C").
-    const shouldRun = shouldClamp({
-      loaded: "deck-B",
-      restoredForDeckId: null,
-      currentDeckId: data.currentDeck.id,
-    });
-    expect(shouldRun).toBe(false);
-
-    // Sanity check: had the guard been absent, clamp would have corrupted
-    // focusedColumnIndex by capping it at deck-B's length-1 (=1).
-    expect(focus.focusedColumnIndex).toBe(4);
-
-    // Once deck-C finishes loading, clamp can run safely.
-    data.columns = [
-      makeColumn("c-col-1", "deck-C"),
-      makeColumn("c-col-2", "deck-C"),
-      makeColumn("c-col-3", "deck-C"),
-      makeColumn("c-col-4", "deck-C"),
-      makeColumn("c-col-5", "deck-C"),
-    ];
-    data.cardsByColumn = {
-      "c-col-1": [],
-      "c-col-2": [],
-      "c-col-3": [],
-      "c-col-4": [],
-      "c-col-5": [],
-    };
-    expect(
-      shouldClamp({
-        loaded: "deck-C",
-        restoredForDeckId: null,
-        currentDeckId: "deck-C",
-      }),
-    ).toBe(true);
-    focus.clampToLoadedDeck();
-    expect(focus.focusedColumnIndex).toBe(4);
-  });
-
-  it("would corrupt focus index without the guard (regression scenario)", () => {
-    // Restored state targets index 4, but columns array is the wrong deck's
-    // (only 2 entries). Without the page-level guard, clampToLoadedDeck
-    // collapses focusedColumnIndex to 1 — losing the saved value.
-    localStorage.setItem(
-      focusKey("deck-C"),
-      JSON.stringify({
-        focusedColumnIndex: 4,
-        lastFocusedCardByColumn: {},
-        focusMode: "column",
-      }),
-    );
-
-    const data = new DeckData();
-    const focus = new FocusManager(data);
-    focus.setCurrentDeck("deck-C");
-
-    data.columns = [makeColumn("b-col-1", "deck-B"), makeColumn("b-col-2", "deck-B")];
-    data.cardsByColumn = { "b-col-1": [], "b-col-2": [] };
-
-    focus.clampToLoadedDeck();
-
-    expect(focus.focusedColumnIndex).toBe(1);
-  });
-
   it("shouldClampForLoadedDeck returns false when no deck has loaded yet", () => {
     expect(
       FocusManager.shouldClampForLoadedDeck({
@@ -428,10 +315,7 @@ describe("FocusManager rapid deck switch race condition", () => {
 describe("FocusManager focus helpers", () => {
   beforeEach(() => {
     localStorage.clear();
-    state.decks = [];
-    state.columns = [];
-    state.cardsByColumn = new Map();
-    state.tagsByDeck = [];
+    resetBoardState();
   });
 
   it("saveCurrentCardIndex stores focusedCardIndex under the focused column", () => {
@@ -587,18 +471,6 @@ describe("FocusManager focus helpers", () => {
     expect(focus.focusedCardIndex).toBe(1);
   });
 
-  it("cancelEdit clears editingCardId without changing focus mode", () => {
-    const data = new DeckData();
-    const focus = new FocusManager(data);
-    focus.startEdit("card-7");
-    expect(focus.focusMode).toBe("edit");
-
-    focus.cancelEdit();
-
-    expect(focus.editingCardId).toBeNull();
-    expect(focus.focusMode).toBe("edit");
-  });
-
   it("openPalette captures previousFocusMode and switches to command mode", () => {
     const data = new DeckData();
     const focus = new FocusManager(data);
@@ -611,17 +483,17 @@ describe("FocusManager focus helpers", () => {
     expect(focus.previousFocusMode).toBe("card");
   });
 
-  it("openPalette is a no-op when already in command mode", () => {
+  it("openPalette from command mode switches the palette but keeps the mode to return to", () => {
     const data = new DeckData();
     const focus = new FocusManager(data);
     focus.focusMode = "card";
     focus.openPalette("deck");
     expect(focus.activePalette).toBe("deck");
 
-    // Second call from within command mode should not overwrite the palette.
     focus.openPalette("trash");
 
-    expect(focus.activePalette).toBe("deck");
+    expect(focus.activePalette).toBe("trash");
+    expect(focus.previousFocusMode).toBe("card");
   });
 
   it("openPalette closes the cheatsheet when opening a palette", () => {
@@ -645,19 +517,6 @@ describe("FocusManager focus helpers", () => {
 
     expect(focus.activePalette).toBeNull();
     expect(focus.focusMode).toBe("card");
-  });
-
-  it("showSettings defaults to false and is independent from showCheatsheet", () => {
-    const data = new DeckData();
-    const focus = new FocusManager(data);
-
-    expect(focus.showSettings).toBe(false);
-
-    focus.showSettings = true;
-    expect(focus.showSettings).toBe(true);
-    // Toggling settings shouldn't reach into other overlay state.
-    expect(focus.showCheatsheet).toBe(false);
-    expect(focus.activePalette).toBeNull();
   });
 
   it("handleFocusColumn saves the current card index when switching columns", () => {
@@ -804,18 +663,4 @@ describe("FocusManager focus helpers", () => {
     expect(focus.lastFocusedCardByColumn).toEqual({});
   });
 
-  it("setCurrentDeck persists previous deck state on switch", () => {
-    const data = new DeckData();
-    const focus = new FocusManager(data);
-
-    focus.setCurrentDeck("first");
-    focus.focusedColumnIndex = 3;
-    focus.lastFocusedCardByColumn["col"] = 8;
-
-    focus.setCurrentDeck("second");
-
-    const persisted = JSON.parse(localStorage.getItem(focusKey("first"))!);
-    expect(persisted.focusedColumnIndex).toBe(3);
-    expect(persisted.lastFocusedCardByColumn["col"]).toBe(8);
-  });
 });

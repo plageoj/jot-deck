@@ -14,6 +14,8 @@ const ACTIONS_WITHOUT_LOADED_DECK = new Set([
   "showCommandPalette",
   "showDeckPalette",
   "showSettings",
+  "toggleTheme",
+  "newDeck",
   "showKeybindings",
   "showAbout",
   "showReporters",
@@ -36,7 +38,8 @@ export class ActionDispatcher {
   onDeleteDeck: (() => void) | null = null;
   onRenameColumn: (() => void) | null = null;
   onDeleteColumn: (() => void) | null = null;
-  onStartEdit: ((cardId: string, entry?: EditEntry) => void | Promise<void>) | null = null;
+  onStartEdit: (cardId: string, entry?: EditEntry) => void | Promise<void> = (cardId) =>
+    this.focus.startEdit(cardId);
 
   constructor(data: DeckData, focus: FocusManager) {
     this.data = data;
@@ -292,6 +295,8 @@ export class ActionDispatcher {
       action === "showDeckPalette" ||
       action === "showCommandPalette" ||
       action === "showSettings" ||
+      action === "toggleTheme" ||
+      action === "newDeck" ||
       action === "renameDeck" ||
       action === "undo" ||
       action === "redo"
@@ -404,9 +409,6 @@ export class ActionDispatcher {
     this.focus.closePalette();
     if (!this.boardAvailable && BOARD_COMMANDS.has(action)) return;
     switch (action) {
-      case "newDeck":
-        this.runTask(this.data.createDeck());
-        break;
       case "restoreOnboarding":
         this.runTask(this.data.restoreOnboardingDeck());
         break;

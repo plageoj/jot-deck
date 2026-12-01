@@ -33,7 +33,12 @@
   import { isWebDemo } from "#lib/webDemo.ts";
   import type { Column, Deck, EditEntry, TrashItem } from "#lib/types.ts";
   import "#lib/styles/theme.css";
-  import { afterNextPaint, markStartup, reportStartup } from "#lib/startupTrace.ts";
+  import {
+    afterNextPaint,
+    markStartup,
+    reportStartup,
+    startupTraceEnabled,
+  } from "#lib/startupTrace.ts";
   import { loadCardEditor } from "#lib/cardEditorLoader.ts";
 
   markStartup("page_script");
@@ -177,20 +182,27 @@
     markStartup("mounted");
     await Promise.all([data.init(), settingsStore.load()]);
     if (!pageMounted) return;
-    markStartup("data_loaded");
-    void tick()
-      .then(afterNextPaint)
-      .then(() => {
-        markStartup("board_painted");
-        // CodeMirror stays out of the startup chunk; fetch it now that the
-        // board is on screen so the first edit doesn't wait on it. A failed
-        // preload is retried by the first edit.
-        loadCardEditor().catch(() => {});
-        return reportStartup({
-          columns: data.columns.length,
-          cards: Object.values(data.cardsByColumn).reduce((n, cards) => n + cards.length, 0),
+    if (startupTraceEnabled && data.deckLoadError) {
+      // Report the failure so the measurement script rejects the run
+      // instead of timing it as a successful startup.
+      void reportStartup({ error: data.deckLoadError });
+    } else {
+      markStartup("data_loaded");
+      void tick()
+        .then(afterNextPaint)
+        .then(() => {
+          markStartup("board_painted");
+          // CodeMirror stays out of the startup chunk; fetch it now that the
+          // board is on screen so the first edit doesn't wait on it. A failed
+          // preload is retried by the first edit.
+          loadCardEditor().catch(() => {});
+          if (!startupTraceEnabled) return;
+          return reportStartup({
+            columns: data.columns.length,
+            cards: Object.values(data.cardsByColumn).reduce((n, cards) => n + cards.length, 0),
+          });
         });
-      });
+    }
     // React to writes from other processes (CLI / MCP bridge) on the shared DB.
     void data.watchExternalChanges();
     // Non-blocking and silent on failure (e.g. offline) — a check error only
@@ -620,14 +632,15 @@
 
 {#if focus.showReporters && data.currentDeck}
   <ReportersDialog
-    deckId={data.currentDeck.id}
-    columns={data.columns}
-    listReporters={(deckId) => data.listReporters(deckId)}
+    currentDeckId={data.currentDeck.id}
+    decks={data.decks}
+    loadColumns={(deckId) => data.listDeckColumns(deckId)}
+    listReporters={() => data.listReporters()}
     listRunning={() => data.listRunningReporters()}
-    onAdd={(deckId, config) => data.addReporter(deckId, config)}
-    onUpdate={(deckId, config) => data.updateReporter(deckId, config)}
-    onRemove={(deckId, reporterId) => data.removeReporter(deckId, reporterId)}
-    onStart={(deckId, reporterId) => data.startReporter(deckId, reporterId)}
+    onAdd={(config) => data.addReporter(config)}
+    onUpdate={(config) => data.updateReporter(config)}
+    onRemove={(reporterId) => data.removeReporter(reporterId)}
+    onStart={(reporterId) => data.startReporter(reporterId)}
     onStop={(reporterId) => data.stopReporter(reporterId)}
     onClose={() => (focus.showReporters = false)}
   />

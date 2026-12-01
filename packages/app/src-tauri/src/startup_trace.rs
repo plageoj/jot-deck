@@ -4,7 +4,8 @@
 //! wall-clock timestamps (Unix epoch ms) for each startup stage, from both the
 //! Rust side and the frontend. Epoch timestamps let an external launcher
 //! (`scripts/measure-startup.ps1`) measure from the moment it spawned the
-//! process. Unset, every function here is a no-op.
+//! process. Unset, every function here is a no-op and the frontend records
+//! nothing: it only traces when [`plugin`] has injected [`FRONTEND_FLAG`].
 
 use serde::Deserialize;
 use std::io::Write;
@@ -14,6 +15,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const ENV_VAR: &str = "JOT_DECK_STARTUP_TRACE";
+
+/// Global the frontend checks (`startupTrace.ts`) before recording anything.
+const FRONTEND_FLAG: &str = "__JOT_DECK_STARTUP_TRACE__";
 
 struct Trace {
     path: PathBuf,
@@ -34,6 +38,18 @@ fn trace() -> Option<&'static Trace> {
                 })
         })
         .as_ref()
+}
+
+pub fn enabled() -> bool {
+    trace().is_some()
+}
+
+/// Plugin that tells the frontend tracing is on, before any page script runs.
+/// Register it only when [`enabled`], so a normal launch injects nothing.
+pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("startup-trace")
+        .js_init_script(format!("globalThis.{FRONTEND_FLAG} = true;"))
+        .build()
 }
 
 fn now_ms() -> f64 {

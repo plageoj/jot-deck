@@ -37,6 +37,7 @@ $stages = @(
   @("main", "rust", "main"),
   @("setup_start", "rust", "setup_start"),
   @("db_opened", "rust", "db_opened"),
+  @("cleanup_done", "rust", "cleanup_done"),
   @("setup_end", "rust", "setup_end"),
   @("page_load_start", "rust", "page_load_started"),
   @("response_end", "js", "response_end"),
@@ -71,12 +72,26 @@ function Measure-Launch([string]$path, [string]$tag) {
   Remove-Item Env:JOT_DECK_STARTUP_TRACE
   Start-Sleep -Milliseconds $PauseMs
 
-  if (-not (Test-Path $log)) {
+  $raw = if (Test-Path $log) { Get-Content $log -Raw } else { $null }
+  Remove-Item $log -ErrorAction SilentlyContinue
+  if (-not $raw -or -not $raw.Trim()) {
     Write-Warning "${tag}: no trace within ${TimeoutSec}s (is this a build with startup tracing?)"
     return $null
   }
-  $trace = Get-Content $log -Raw | ConvertFrom-Json
-  Remove-Item $log
+  try {
+    $trace = $raw | ConvertFrom-Json
+  } catch {
+    Write-Warning "${tag}: unreadable trace, skipped ($_)"
+    return $null
+  }
+  if ($trace.info.error) {
+    Write-Warning "${tag}: startup failed, skipped ($($trace.info.error))"
+    return $null
+  }
+  if ($null -eq $trace.js.board_painted) {
+    Write-Warning "${tag}: trace has no board_painted mark, skipped"
+    return $null
+  }
 
   $row = [ordered]@{}
   foreach ($s in $stages) {
@@ -104,6 +119,8 @@ for ($i = 1; $i -le $Runs; $i++) {
     if ($row) { $results[$e].Add($row) }
   }
 }
+
+if (-not ($results.Values | ForEach-Object { $_.Count } | Measure-Object -Sum).Sum) { throw "No successful runs." }
 
 $names = @($stages | ForEach-Object { $_[0] }) + @("columns", "cards")
 $table = foreach ($name in $names) {
