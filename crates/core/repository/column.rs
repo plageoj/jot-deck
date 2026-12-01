@@ -414,15 +414,18 @@ pub fn restore(conn: &Connection, id: &str) -> Result<Column> {
     })
 }
 
-/// 削除済みの Column 一覧を取得する（ゴミ箱表示用）
+/// 削除済みの Column 一覧を取得する（ゴミ箱表示用）。保持期間を過ぎたものは含めない
 pub fn get_deleted(conn: &Connection, deck_id: &str) -> Result<Vec<Column>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {} FROM columns WHERE deck_id = ?1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC",
+        "SELECT {} FROM columns WHERE deck_id = ?1 AND deleted_at IS NOT NULL AND deleted_at >= ?2 ORDER BY deleted_at DESC",
         COLUMN_FIELDS,
     ))?;
 
     let columns = stmt
-        .query_map(params![deck_id], row_to_column)?
+        .query_map(
+            params![deck_id, crate::cleanup::retention_threshold()],
+            row_to_column,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(columns)

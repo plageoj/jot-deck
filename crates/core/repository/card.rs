@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
 use ulid::Ulid;
 
+use crate::cleanup::retention_threshold;
 use crate::error::{JotDeckError, Result};
 use crate::models::{Card, NewCard};
 use crate::repository::tag;
@@ -718,31 +719,31 @@ pub fn restore(conn: &Connection, id: &str) -> Result<Card> {
     })
 }
 
-/// 削除済みの Card 一覧を取得する（ゴミ箱表示用）
+/// 削除済みの Card 一覧を取得する（ゴミ箱表示用）。保持期間を過ぎたものは含めない
 pub fn get_deleted(conn: &Connection, column_id: &str) -> Result<Vec<Card>> {
     let mut stmt = conn.prepare(
-        "SELECT id, column_id, content, score, position, created_at, updated_at, deleted_at, deleted_with_column, locked_by, locked_at FROM cards WHERE column_id = ?1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC",
+        "SELECT id, column_id, content, score, position, created_at, updated_at, deleted_at, deleted_with_column, locked_by, locked_at FROM cards WHERE column_id = ?1 AND deleted_at IS NOT NULL AND deleted_at >= ?2 ORDER BY deleted_at DESC",
     )?;
 
     let cards = stmt
-        .query_map(params![column_id], row_to_card)?
+        .query_map(params![column_id, retention_threshold()], row_to_card)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(cards)
 }
 
-/// Deck 全体の削除済み Card 一覧を取得する
+/// Deck 全体の削除済み Card 一覧を取得する。保持期間を過ぎたものは含めない
 pub fn get_deleted_by_deck(conn: &Connection, deck_id: &str) -> Result<Vec<Card>> {
     let mut stmt = conn.prepare(
         "SELECT c.id, c.column_id, c.content, c.score, c.position, c.created_at, c.updated_at, c.deleted_at, c.deleted_with_column, c.locked_by, c.locked_at
          FROM cards c
          JOIN columns col ON c.column_id = col.id
-         WHERE col.deck_id = ?1 AND c.deleted_at IS NOT NULL
+         WHERE col.deck_id = ?1 AND c.deleted_at IS NOT NULL AND c.deleted_at >= ?2
          ORDER BY c.deleted_at DESC",
     )?;
 
     let cards = stmt
-        .query_map(params![deck_id], row_to_card)?
+        .query_map(params![deck_id, retention_threshold()], row_to_card)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(cards)
@@ -1264,5 +1265,28 @@ mod tests {
         assert_eq!(updated.content, "saved");
         assert!(updated.locked_by.is_none());
         assert!(updated.locked_at.is_none());
+    }
+
+    #[test]
+    fn test_trash_reads_skip_entries_past_retention() {
+        let (conn, deck_id, column_id) = setup();
+        let recent = card_with(&conn, &column_id, "recent");
+        let expired = card_with(&conn, &column_id, "expired");
+        soft_delete(&conn, &recent.id).unwrap();
+        soft_delete(&conn, &expired.id).unwrap();
+        // Deleted 31 days ago: due for cleanup, which runs a few seconds after startup.
+        let old = (Utc::now() - chrono::Duration::days(31)).to_rfc3339();
+        conn.execute(
+            "UPDATE cards SET deleted_at = ?1 WHERE id = ?2",
+            params![old, expired.id],
+        )
+        .unwrap();
+
+        let ids = |cards: Vec<Card>| cards.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(get_deleted(&conn, &column_id).unwrap()),
+            vec![recent.id.clone()]
+        );
+        assert_eq!(ids(get_deleted_by_deck(&conn, &deck_id).unwrap()), vec![recent.id]);
     }
 }
