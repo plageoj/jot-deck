@@ -145,6 +145,8 @@
   // Raw: DeckData tracks sessions by object identity, so the editor must
   // receive the exact object it returned — not a deep $state proxy of it.
   let editSession = $state.raw<EditSession | null>(null);
+  /** An editor-less session whose release is in flight; no editor may mount for it. */
+  let releasingEditSession = $state.raw<EditSession | null>(null);
   let editEntry = $state<EditEntry>("start");
   const cursorMemory = new CursorMemory();
   let activeEditorExit: (() => Promise<boolean>) | null = null;
@@ -301,13 +303,24 @@
     // terminal callback commit and release before changing the focused editor.
     const exited = activeEditorExit
       ? await activeEditorExit()
-      : await data.finishCardEdit(session);
+      : await releaseWithoutEditor(session);
     if (exited && editSession === session) {
       editSession = null;
       activeEditorExit = null;
       focus.exitEdit();
     }
     return exited;
+  }
+
+  async function releaseWithoutEditor(session: EditSession): Promise<boolean> {
+    // The editor may still be loading. Keep it from mounting mid-release: its
+    // input would be dropped once the session ends and unmounts it.
+    releasingEditSession = session;
+    try {
+      return await data.finishCardEdit(session);
+    } finally {
+      if (releasingEditSession === session) releasingEditSession = null;
+    }
   }
 
   function handleRenameDeck(deck: Deck) {
@@ -428,7 +441,7 @@
       focusedColumnIndex={focus.focusedColumnIndex}
       focusedCardIndex={focus.focusMode === "card" ? focus.focusedCardIndex : -1}
       editingCardId={focus.editingCardId}
-      {editSession}
+      editSession={editSession === releasingEditSession ? null : editSession}
       {editEntry}
       streamingText={data.streamingText}
       linkHints={focus.focusMode === "card" ? focus.linkHints : null}

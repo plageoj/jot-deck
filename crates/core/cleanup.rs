@@ -17,10 +17,13 @@ pub struct CleanupResult {
 
 /// 論理削除から指定日数経過したデータを物理削除する
 pub fn cleanup_old_deleted(conn: &mut Connection) -> Result<CleanupResult> {
-    let threshold = Utc::now() - Duration::days(DELETE_AFTER_DAYS);
-    let threshold_str = threshold.to_rfc3339();
+    cleanup_with_threshold(conn, &retention_threshold())
+}
 
-    cleanup_with_threshold(conn, &threshold_str)
+/// これより前に論理削除されたデータは物理削除の対象（もう復元できない）。
+/// クリーンアップは起動後に遅れて走るため、ゴミ箱の読み出しもこの閾値で絞る。
+pub fn retention_threshold() -> String {
+    (Utc::now() - Duration::days(DELETE_AFTER_DAYS)).to_rfc3339()
 }
 
 /// 指定した閾値より古い論理削除データを物理削除する（テスト用）

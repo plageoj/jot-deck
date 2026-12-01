@@ -75,8 +75,12 @@
         async (e: unknown) => {
           console.error("Failed to load the card editor", e);
           // Without an editor nothing handles Escape, so leave edit focus
-          // instead of locking the board.
-          if (session && (await handleCancel(session))) handleExit(session);
+          // instead of locking the board, even if the release fails: the kept
+          // session is reused by the next edit of this card, which retries it.
+          if (session) {
+            await handleCancel(session);
+            handleExit(session);
+          }
         },
       );
     }

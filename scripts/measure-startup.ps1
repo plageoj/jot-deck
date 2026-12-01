@@ -17,7 +17,7 @@
   pwsh scripts/measure-startup.ps1 -Runs 10
 
 .EXAMPLE
-  pwsh scripts/measure-startup.ps1 -Exe base.exe, new.exe -Runs 10
+  pwsh scripts/measure-startup.ps1 -Exe "base.exe,new.exe" -Runs 10
 #>
 param(
   [string[]]$Exe = @(Join-Path $PSScriptRoot "..\target\release\jot-deck-tauri.exe"),
