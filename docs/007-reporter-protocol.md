@@ -164,7 +164,7 @@ Read/Edit が発生し得るため、純 notification ではなく**双方向 JS
 
 | メソッド | 方向 | 説明 |
 |:---|:---|:---|
-| `initialize` / `ping` | Reporter → 本体 | ハンドシェイク / 死活確認。`initialize` はこの Reporter の実効スコープ（`capabilities`。`deck.describe` と同じく `write_columns` / `pinned_deck_ids` を含む）と制約値（`max_card_length` / `max_writes_per_min`）を返す。 |
+| `initialize` / `ping` | Reporter → 本体 | ハンドシェイク / 死活確認。`initialize` はこの Reporter の実効スコープ（`capabilities`。`deck.describe` と同じく `write_columns` / `pinned_deck_ids` を含む）と制約値（`max_card_length` / `max_column_description_length` / `max_writes_per_min`）を返す。 |
 | `card.append` | Reporter → 本体 | カード新規作成（`column_id`, `content`, 任意の `idempotency_key`）。本体が採番し **ULID を返す**（`{ card_id, column_id, position, created_at }`）。Reporter は以降この id を握る。 |
 | `card.patch` / `card.commit` | Reporter → 本体 | 確定 edit（`card_id`, `content`, `expected_updated_at`。`002` §5.3 の楽観ロック）。永続 + 同期に乗る。 |
 | `card.move` | Reporter → 本体 | カードのカラム間移動 / 並べ替え。アンカー（`before_card_id` / `after_card_id`、どちらか一方。省略時は移動先末尾）で意図を表明し、position は本体が採番。移動先はカードと同じ Deck 内のカラムに限る。 |
@@ -172,8 +172,8 @@ Read/Edit が発生し得るため、純 notification ではなく**双方向 JS
 | `card.read` | Reporter → 本体 | 既存カードの読み返し（文脈把握・過去カードの更新対象特定）。 |
 | `deck.list` | Reporter → 本体 | この Reporter が扱える Deck の一覧（`008` §4.2 の `list_decks` と同じ返り値 `{ decks: [{ deck_id, name, active }] }`）。 |
 | `deck.list_columns` / `deck.recent_cards` / `deck.search_cards` / `deck.describe` | Reporter → 本体 | カラム構成・直近カード・検索・Deck の実行時実体の問い合わせ。引数と返り値は `008` §4.2 の同名 tool と同じ。 |
-| `column.ensure` | Reporter → 本体 | 名前キーで get-or-create（べき等。`name` 必須、`deck_id` / `description` / `private` は任意）。書き込みスコープ内に同名カラムがあれば取得、無ければ末尾に作成し、本体が採番した **ULID を返す**（`{ deck_id, column_id, name, position, created }`）。 |
-| `column.update` | Reporter → 本体 | カラムの `name` / `description` / `private` を更新（指定分のみ。`null` は省略と同じで、`description` のクリアは空文字）。 |
+| `column.ensure` | Reporter → 本体 | 名前キーで get-or-create（べき等。`name` 必須、`deck_id` / `description` / `private` は任意。`description` は 140 字以内で改行を含まない）。書き込みスコープ内に同名カラムがあれば取得、無ければ末尾に作成し、本体が採番した **ULID を返す**（`{ deck_id, column_id, name, position, created }`）。 |
+| `column.update` | Reporter → 本体 | カラムの `name` / `description` / `private` を更新（指定分のみ。`null` は省略と同じで、`description` のクリアは空文字）。`description` は 140 字以内で改行を含まない（`MAX_COLUMN_DESCRIPTION_LENGTH`。超過・改行はエラーで、何も書かない）。カラムヘッダーに表示されるので、書き換えはユーザーにも見える。 |
 | `column.move` | Reporter → 本体 | カラムの並べ替え。アンカー（`before_column_id` / `after_column_id`、どちらか一方。省略時は末尾）で意図を表明し、position は本体が採番。 |
 
 **対象 Deck の決め方は MCP と同じ**（`008` §4.5）。Deck 単位のメソッド（`deck.*` と `column.ensure`）は任意引数 `deck_id` で対象を指定し、スコープが 1 Deck だけなら省略できる。カード / カラムを ID で指すメソッドは、その ID の所属 Deck が対象になる。スコープ外の Deck・カード・カラムは見えない。

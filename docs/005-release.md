@@ -13,6 +13,8 @@ Jot Deck はタグ push を起点とした GitHub Releases 配信と、Tauri upd
 | バンドル identifier | `com.jot-deck.app` | `com.jot-deck.app.preview` |
 | productName | `Jot Deck` | `Jot Deck Preview` |
 | データディレクトリ | `<AppData>/com.jot-deck.app/` | `<AppData>/com.jot-deck.app.preview/` |
+| 本体バイナリ名 | `jot-deck-tauri`（Cargo の bin 名） | `jot-deck-preview`（`mainBinaryName`） |
+| MCP サイドカー名 | `jot-deck-mcp` | `jot-deck-preview-mcp` |
 | トリガ | `v*.*.*` タグ push | `main` ブランチへの push |
 | GitHub Release | 通常 release | `prerelease: true` |
 | updater マニフェスト | `latest.json` | `latest-preview.json` |
@@ -22,6 +24,7 @@ Jot Deck はタグ push を起点とした GitHub Releases 配信と、Tauri upd
 
 * Production と Preview を**別アプリとしてインストール**するため、データディレクトリが完全分離される
 * Preview で破壊的な SQLite マイグレーションを試しても Production のローカルデータが壊れない
+* 本体とサイドカーのファイル名もチャンネルごとに変える。Linux の `.deb` は両チャンネルとも `/usr/bin` に実行ファイルを置くため、名前が同じだと `dpkg` がファイル衝突で後からのインストールを拒否する
 * ユーザーは両方を併存させて、本番データを守りつつ次バージョンを試せる
 * チャンネル間「乗り換え」は手動インストールが必要になるが、local-first アプリではこの安全性のほうが重要
 
@@ -46,8 +49,12 @@ packages/app/src-tauri/
 {
   "productName": "Jot Deck Preview",
   "identifier": "com.jot-deck.app.preview",
+  "mainBinaryName": "jot-deck-preview",
   "app": {
     "windows": [{ "title": "Jot Deck Preview" }]
+  },
+  "bundle": {
+    "externalBin": ["binaries/jot-deck-preview-mcp"]
   },
   "plugins": {
     "updater": {
@@ -59,7 +66,7 @@ packages/app/src-tauri/
 }
 ```
 
-ビルド時に `tauri build --config src-tauri/tauri.conf.preview.json` でマージ上書きする。Production の updater endpoint は `tauri.conf.json` の `https://github.com/plageoj/jot-deck/releases/latest/download/latest.json`。
+ビルド時に `tauri build --config src-tauri/tauri.conf.preview.json` でマージ上書きする（JSON Merge Patch のため `externalBin` 配列は丸ごと置き換わる）。`scripts/build-mcp-sidecar.mjs` はどちらの設定でビルドされるか判別できないので、同じ MCP ブリッジを `jot-deck-mcp-<triple>` と `jot-deck-preview-mcp-<triple>` の両方の名前で `binaries/` に置く。本体は「Copy MCP server config」でマージ済み設定の `bundle.externalBin` からサイドカー名を引く。Production の updater endpoint は `tauri.conf.json` の `https://github.com/plageoj/jot-deck/releases/latest/download/latest.json`。
 
 ---
 
@@ -159,6 +166,8 @@ pnpm tauri signer generate -w ~/.tauri/jot-deck-updater.key
 | Linux | `.AppImage` / `.deb` / `.rpm`（Preview は `.rpm` なし） | ✅ |
 
 Linux は AppImage を updater 経路の主とする。`.deb` / `.rpm` でインストールした場合も updater が `linux-x86_64-deb` / `linux-x86_64-rpm` のバンドルを取得し、`pkexec` 経由の `dpkg -i` / `rpm -U` で更新する。
+
+Preview と Production の `.deb` は同じマシンに並べてインストールできる（パッケージ名・実行ファイル名・サイドカー名がすべてチャンネルごとに異なる）。
 
 Preview の Linux ビルドは `.AppImage` と `.deb` のみを生成し、`.rpm` は生成しない。RPM のバージョンには `-` を含められないため、Preview のバージョン（`1.2.3-<n>`）では RPM バンドラーが失敗する。
 

@@ -20,6 +20,8 @@ pub const DEFAULT_QUERY_LIMIT: usize = 20;
 pub const MAX_QUERY_LIMIT: usize = 100;
 /// 1 カードの最大文字数 backstop（008-mcp-server.md §5）。describe_deck が公開する。
 pub const MAX_CARD_LENGTH: usize = 4000;
+/// カラム説明の最大文字数（1 行）。ヘッダーに収まる長さに抑える。describe_deck が公開する。
+pub const MAX_COLUMN_DESCRIPTION_LENGTH: usize = 140;
 /// タグ記法の 1 行説明（describe_deck 用）。
 pub const TAG_SYNTAX: &str = "#word (word: letters, digits, underscore, Japanese)";
 
@@ -70,6 +72,7 @@ pub struct DeckDescription {
 #[derive(Debug, Clone, Serialize)]
 pub struct Constraints {
     pub max_card_length: usize,
+    pub max_column_description_length: usize,
     pub default_query_limit: usize,
     pub max_query_limit: usize,
     pub tag_syntax: String,
@@ -79,6 +82,7 @@ impl Default for Constraints {
     fn default() -> Self {
         Self {
             max_card_length: MAX_CARD_LENGTH,
+            max_column_description_length: MAX_COLUMN_DESCRIPTION_LENGTH,
             default_query_limit: DEFAULT_QUERY_LIMIT,
             max_query_limit: MAX_QUERY_LIMIT,
             tag_syntax: TAG_SYNTAX.to_string(),

@@ -22,6 +22,7 @@ import type {
   CreateColumnParams,
   CreateCardParams,
 } from "./types";
+import { columnDescriptionError } from "../columnRename";
 
 const LOCK_LEASE_MS = 120_000;
 
@@ -310,7 +311,8 @@ export class WasmBackend implements DatabaseBackend {
     id: string,
     name?: string,
     description?: string,
-    isPrivate?: boolean
+    isPrivate?: boolean,
+    restore?: boolean
   ): Promise<Column> {
     await this.init();
     const db = this.ensureDb();
@@ -325,6 +327,12 @@ export class WasmBackend implements DatabaseBackend {
         : description === ""
           ? null
           : description;
+    // Same limit as the Tauri command: a stored description passes unchanged,
+    // and an undo / redo (`restore`) may write back an over-limit one.
+    if (!restore && newDescription !== null && newDescription !== current.description) {
+      const error = columnDescriptionError(newDescription);
+      if (error) throw new Error(error);
+    }
     const newPrivate = isPrivate ?? current.private;
 
     db.run(

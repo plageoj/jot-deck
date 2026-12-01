@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use jot_deck_core::{
     create_file_db,
-    repository::{card, column, deck, setting, tag},
+    repository::{card, column, deck, setting, tag, write},
     run_cleanup_batch,
     Card, Column, Connection, Deck, NewCard, NewColumn, NewDeck, SortOrder, Tag,
 };
@@ -144,12 +144,22 @@ fn update_column(
     name: Option<String>,
     description: Option<String>,
     private: Option<bool>,
+    restore: Option<bool>,
 ) -> CommandResult<Column> {
     let conn = get_conn(&state)?;
-    // description: フロントは常に希望する完全な値を送る。空文字は NULL クリア扱い。
+    // description: None は据え置き、空文字は NULL クリア扱い。
     let description_arg = description
         .as_deref()
         .map(|s| if s.is_empty() { None } else { Some(s) });
+    // 説明の上限（1 行・140 字）は GUI の更新にも課す。保存済みと同じ値は通し、既存の
+    // 長い説明を自動では拒否しない（書き換えるときだけ効く）。`restore` は Undo / Redo が
+    // 以前あった値を戻す書き込みで、新しい入力ではないので上限を課さない（上限より長い
+    // 既存の説明も Undo で戻せるように）。
+    if let (false, Some(Some(new_description))) = (restore.unwrap_or(false), description_arg) {
+        if column::get_by_id(&conn, &id)?.description.as_deref() != Some(new_description) {
+            write::validate_column_description(new_description)?;
+        }
+    }
     column::update(&conn, &id, name.as_deref(), description_arg, private).map_err(Into::into)
 }
 
@@ -417,7 +427,7 @@ fn set_settings(state: State<AppState>, key: String, value: String) -> CommandRe
 /// カンマ区切りで足す（008-mcp-server.md §4.5）。
 #[tauri::command]
 fn generate_mcp_config(app: tauri::AppHandle, state: State<AppState>) -> CommandResult<String> {
-    let bridge_path = mcp_sidecar_path().ok_or_else(|| CommandError {
+    let bridge_path = mcp_sidecar_path(app.config()).ok_or_else(|| CommandError {
         message: "Could not resolve the bundled MCP bridge path".to_string(),
     })?;
 
@@ -451,15 +461,22 @@ fn mcp_server_name(product_name: &str) -> String {
 
 /// バンドルされた MCP ブリッジの絶対パスを解決する。Tauri は externalBin を本体
 /// 実行ファイルと同じディレクトリに配置するため、current_exe の隣を指す。
-fn mcp_sidecar_path() -> Option<String> {
+/// ファイル名はチャネルごとに異なる（Production は `jot-deck-mcp`、Preview は
+/// `jot-deck-preview-mcp`。Linux では両方が `/usr/bin` に入るため）ので、
+/// マージ済み設定の `bundle.externalBin` から引く。
+fn mcp_sidecar_path(config: &tauri::Config) -> Option<String> {
+    let name = mcp_sidecar_file_name(config.bundle.external_bin.as_deref()?)?;
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    let name = if cfg!(windows) {
-        "jot-deck-mcp.exe"
-    } else {
-        "jot-deck-mcp"
-    };
     Some(dir.join(name).to_string_lossy().into_owned())
+}
+
+/// externalBin のエントリ（`binaries/jot-deck-mcp`）から、バンドル後の実行
+/// ファイル名（`jot-deck-mcp` / Windows は `jot-deck-mcp.exe`）を得る。
+fn mcp_sidecar_file_name(external_bin: &[String]) -> Option<String> {
+    let entry = external_bin.first()?;
+    let base = std::path::Path::new(entry).file_name()?.to_str()?;
+    Some(format!("{}{}", base, std::env::consts::EXE_SUFFIX))
 }
 
 #[tauri::command]
@@ -621,11 +638,36 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::mcp_server_name;
+    use super::{mcp_server_name, mcp_sidecar_file_name};
+    use std::env::consts::EXE_SUFFIX;
 
     #[test]
     fn mcp_server_name_differs_per_channel() {
         assert_eq!(mcp_server_name("Jot Deck"), "jot-deck");
         assert_eq!(mcp_server_name("Jot Deck Preview"), "jot-deck-preview");
+    }
+
+    #[test]
+    fn mcp_sidecar_file_name_strips_dir_and_adds_exe_suffix() {
+        let bins = vec!["binaries/jot-deck-preview-mcp".to_string()];
+        assert_eq!(
+            mcp_sidecar_file_name(&bins),
+            Some(format!("jot-deck-preview-mcp{EXE_SUFFIX}"))
+        );
+        assert_eq!(mcp_sidecar_file_name(&[]), None);
+    }
+
+    /// 両チャネルを同じマシン（Linux では同じ `/usr/bin`）に並べて入れられるよう、
+    /// 本体とサイドカーのファイル名がチャネルごとに異なることを設定ファイルで保証する。
+    #[test]
+    fn channel_configs_use_distinct_binary_names() {
+        let read = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let prod = read(include_str!("../tauri.conf.json"));
+        let preview = read(include_str!("../tauri.conf.preview.json"));
+
+        assert_eq!(prod["bundle"]["externalBin"][0], "binaries/jot-deck-mcp");
+        assert_eq!(preview["bundle"]["externalBin"][0], "binaries/jot-deck-preview-mcp");
+        assert!(prod.get("mainBinaryName").is_none());
+        assert_eq!(preview["mainBinaryName"], "jot-deck-preview");
     }
 }

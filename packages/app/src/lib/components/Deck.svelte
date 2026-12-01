@@ -2,12 +2,15 @@
   import type { LinkHints } from "#lib/externalLinks.ts";
   import type { Column, Card, EditEntry } from "#lib/types.ts";
   import type { EditSession } from "#lib/deckData.svelte.ts";
+  import type { ColumnRename, ColumnRenameField } from "#lib/columnRename.ts";
   import ColumnComponent from "./Column.svelte";
 
   interface Props {
     columns: Column[];
     cardsByColumn: Record<string, Card[]>;
     focusedColumnIndex?: number;
+    /** Board focus mode, deciding how the current column's header is marked. */
+    focusMode?: "column" | "card";
     focusedCardIndex?: number;
     editingCardId?: string | null;
     editSession?: EditSession | null;
@@ -20,9 +23,14 @@
     linkHints?: LinkHints | null;
     onAddCard?: (columnId: string) => void;
     onRenameColumn?: (column: Column) => void;
-    /** The column being renamed in place, with its in-progress name. */
-    columnRename?: { columnId: string; draft: string; focusRequest: number } | null;
+    /** The column whose header is being edited in place, with its drafts. */
+    columnRename?: Pick<
+      ColumnRename,
+      "columnId" | "draft" | "descriptionDraft" | "field" | "focusRequest"
+    > | null;
     onRenameDraftChange?: (draft: string) => void;
+    onDescriptionDraftChange?: (draft: string) => void;
+    onRenameFieldChange?: (field: ColumnRenameField) => void;
     onCommitRename?: () => void;
     onCancelRename?: () => void;
     onSaveCard?: (
@@ -48,6 +56,7 @@
     columns,
     cardsByColumn,
     focusedColumnIndex = -1,
+    focusMode = "column",
     focusedCardIndex = -1,
     editingCardId = null,
     editSession = null,
@@ -60,6 +69,8 @@
     onRenameColumn,
     columnRename = null,
     onRenameDraftChange,
+    onDescriptionDraftChange,
+    onRenameFieldChange,
     onCommitRename,
     onCancelRename,
     onSaveCard,
@@ -87,12 +98,14 @@
 <div class="deck" bind:this={deckContainer}>
   {#each columns as column, index (column.id)}
     {@const isCurrentColumn = index === focusedColumnIndex}
+    {@const rename = columnRename?.columnId === column.id ? columnRename : null}
     <div bind:this={columnRefs[index]} class="column-wrapper">
       <ColumnComponent
         {column}
         columnNumber={index + 1}
         cards={cardsByColumn[column.id] ?? []}
         focused={isCurrentColumn}
+        {focusMode}
         focusedCardIndex={isCurrentColumn ? focusedCardIndex : -1}
         {editingCardId}
         {editSession}
@@ -103,9 +116,13 @@
         {linkHints}
         onAddCard={onAddCard ? () => onAddCard(column.id) : undefined}
         onRenameColumn={onRenameColumn ? () => onRenameColumn(column) : undefined}
-        renameDraft={columnRename?.columnId === column.id ? columnRename.draft : null}
-        renameFocusRequest={columnRename?.columnId === column.id ? columnRename.focusRequest : 0}
+        renameDraft={rename ? rename.draft : null}
+        descriptionDraft={rename?.descriptionDraft ?? ""}
+        renameField={rename?.field ?? "name"}
+        renameFocusRequest={rename?.focusRequest ?? 0}
         {onRenameDraftChange}
+        {onDescriptionDraftChange}
+        {onRenameFieldChange}
         {onCommitRename}
         {onCancelRename}
         {onSaveCard}
