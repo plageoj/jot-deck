@@ -1,6 +1,6 @@
 # Jot Deck チュートリアル機能 設計書
 
-> **Status:** 未実装（`003-roadmap.md` Phase 8）。本書は実装予定の設計を記す。
+> **Status:** 未実装（`003-roadmap.md` Phase 7）。本書は実装予定の設計を記す。
 
 ## 1. 概要
 
