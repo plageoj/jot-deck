@@ -135,13 +135,13 @@ flowchart LR
 - **意味**: カードを**論理削除**（`deleted_at` を打つ）。物理削除・カラム連動削除・復元はエージェントに公開しない ―― 30 日後の物理削除は本体の cleanup が担い、復元はユーザの削除スタック（`u` / ゴミ箱）に委ねる。誤削除しても失われないことを安全域（§5）の前提にする。この tool は書き込みスコープに `delete` 権限が含まれる場合のみ有効（§5）。
 
 #### `ensure_column`
-- **引数**: `deck_id`（string, ULID, 作成/検索先の Deck。1 Deck 固定接続以外では必須 → §4.5）, `name`（string, 必須）, `description`（string, 任意 ―― 分類軸の 1 行説明。`002-data-structure.md` の Column `description`。新規作成時だけ使い、既存カラムの取得では無視する）, `private`（bool, 任意, 既定 `false`）。作成先は**指定 Deck 内に限る**（Deck 越え・Deck 作成は不可 → §4.4）。
+- **引数**: `deck_id`（string, ULID, 作成/検索先の Deck。1 Deck 固定接続以外では必須 → §4.5）, `name`（string, 必須）, `description`（string, 任意 ―― 分類軸の 1 行説明。`002-data-structure.md` の Column `description`。140 字以内で改行を含まない（ツール定義の `maxLength: 140`）。新規作成時だけ使い、既存カラムの取得では無視するが、上限の検査は取得時も行う）, `private`（bool, 任意, 既定 `false`）。作成先は**指定 Deck 内に限る**（Deck 越え・Deck 作成は不可 → §4.4）。
 - **返り値**: `{ deck_id, column_id, name, position, created }`（`created` は新規作成なら true / 既存ヒットなら false）
 - **意味**: **名前キーで get-or-create するべき等な作成**（`name` は前後の空白を除いてキーにし、空名は拒否）。同名カラムが**指定 Deck の書き込みスコープ内（可視 ∩ write allowlist）に**あればその ULID を返し（get）、無ければ末尾に作成する（create）。自由な `create` を避けることで、再送での重複列と、既存列を見落としたニアデュープ（`ToDo`/`Tasks` 乱立）を同時に抑える。
 - **作成の可否**: create は、接続が **structure capability を持ち（既定 ON、opt-out で無効化可 → §5）** かつ **write allowlist が明示されていない**ときだけ成功する。structure を deny した接続では `ensure_column` 自体が使えない（`tools/list` から外れ、呼び出しは名前 lookup の前に capability エラーになる）。allowlist を明示した接続では **create はエラー**で失敗する（allowlist は固定集合の意図なので新規作成と排他）。ただし書き込みスコープ内の同名カラムがあれば get として id を返す ―― **既存カラムの取得は妨げない**。名前 lookup は指定 Deck の書き込みスコープ内のみを探索し、private / allowlist 外の同名はヒットさせず（漏洩防止）、列は ULID キーなので見かけ上の重複名は許容する。
 
 #### `update_column`
-- **引数**: `column_id`（string, ULID, 必須）, `name` / `description` / `private`（いずれも任意, 指定分のみ更新。`null` は省略と同じ。`description` は空文字でクリア）
+- **引数**: `column_id`（string, ULID, 必須）, `name` / `description` / `private`（いずれも任意, 指定分のみ更新。`null` は省略と同じ。`description` は空文字でクリアし、それ以外は 140 字以内で改行を含まない）
 - **返り値**: `{ column_id, name, description, private }`
 - **意味**: カラムの改名・分類軸の書き換え・公開/非公開の切り替え。大規模再編で「このカラムの意味を変える」操作を担う。write スコープ外カラムは authorization error。
 
@@ -245,16 +245,16 @@ flowchart LR
 
 - 可視カラム一覧（下記 purpose 付き）。
 - **この接続の実効範囲**（読める / 書けるカラム、対象 Deck）。既定は指定 Deck 全体（§4.5）だが、絞り込み接続や `private` の除外結果をエージェントが自分で把握でき、ユーザが口頭で説明する必要がなくなる。
-- 制約値：カード最大長、`search_cards` / `recent_cards` の `limit` 既定値と上限、書き込みレート上限（writes/分）、タグ記法。
+- 制約値：カード最大長、カラム説明の最大長（`max_column_description_length`、140）、`search_cards` / `recent_cards` の `limit` 既定値と上限、書き込みレート上限（writes/分）、タグ記法。
 
 **tool を主とする**理由：これはモデル起点で・冪等で・全 MCP ホストで均一に動き、かつ **move / ensure で構造を変えた後にエージェントが最新実体を取り直せる**（resource は再取得がモデル駆動でない）。常時プライマは 1 の `instructions` が賄うので、`describe_deck` の価値は「変化する実体の再取得」にある。補助として、セッション開始時に自動ロードできるホスト向けに resource `deck://schema` を併設する（固定 Deck についての同じ内容の読み取り面。対象 Deck が一意に決まらない非固定接続では公開しない）。
 
 **3. カラムの purpose メタ（分類軸の説明）**
-`list_columns` / `describe_deck` は名前だけでなく **「ここに何を入れるか」の 1 行説明**を返す。`決定事項` `ToDo` `論点` のような名前だけでは振り分けが当てずっぽうになる。これは Reporter のカラムテンプレート（`007` §9）を tool 面へ出したもので、分類精度に最も効く。
+`list_columns` / `describe_deck` は名前だけでなく **「ここに何を入れるか」の 1 行説明**を返す。`決定事項` `ToDo` `論点` のような名前だけでは振り分けが当てずっぽうになる。これは Reporter のカラムテンプレート（`007` §9）を tool 面へ出したもので、分類精度に最も効く。説明はエージェントが `ensure_column` / `update_column` で書き換えられるので、本体はカラムヘッダーに表示してユーザーが気づき・直せるようにし（`000-spec.md` §3.4）、長さは 1 行 140 字までに抑える（core で検査し、MCP と Reporter の両方に効く）。
 
 **4. tool description と error をティーチング面に使う**
 - 各 tool の description に制約と最小の呼び出し例（「まず `list_columns` で ID を得てから書く」）。capability を deny した書き込み tool は `tools/list` に出さない。
-- **error を誘導に使う**：tool の失敗は JSON-RPC エラーではなく `isError: true` の結果として返し、モデルが読んで自己修正できるようにする。長さ超過は「最大 N 文字、複数カードに分割せよ」、`deck_id` 省略は「`list_decks` で選んで渡せ」、`patch_card` の競合は「再読込して再試行せよ」と返す。エージェントは error で正しい振る舞いに収束する。
+- **error を誘導に使う**：tool の失敗は JSON-RPC エラーではなく `isError: true` の結果として返し、モデルが読んで自己修正できるようにする。長さ超過は「最大 N 文字、複数カードに分割せよ」、カラム説明の超過・改行は「最大 140 文字、短い 1 行にせよ」、`deck_id` 省略は「`list_decks` で選んで渡せ」、`patch_card` の競合は「再読込して再試行せよ」と返す。エージェントは error で正しい振る舞いに収束する。
 
 ---
 

@@ -19,6 +19,11 @@ export const COMMANDS: Command[] = [
   { id: "switch-column", label: "Switch Column", action: "showColumnPalette" },
   { id: "new-column", label: "New Column", action: "createColumn" },
   { id: "rename-column", label: "Rename Column", action: "renameColumn" },
+  {
+    id: "edit-column-description",
+    label: "Edit Column Description",
+    action: "editColumnDescription",
+  },
   { id: "delete-column", label: "Delete Column", action: "deleteColumn" },
   { id: "filter-tag", label: "Filter by Tag", action: "openTagFilter" },
   { id: "clear-filter", label: "Clear Tag Filter", action: "clearTagFilter" },

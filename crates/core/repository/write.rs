@@ -161,6 +161,27 @@ fn ensure_card_length(content: &str) -> Result<()> {
     Ok(())
 }
 
+/// カラム説明が 1 行・上限以内であることを検査する。カードの長さ backstop と違い、
+/// 説明はヘッダーに 1 行で出す表示上の制約なので、エージェント書き込み（ここ）に加えて
+/// GUI の更新（Tauri の `update_column`）にも課す。空文字はクリア扱いで常に通す。
+pub fn validate_column_description(description: &str) -> Result<()> {
+    if description.contains(['\n', '\r']) {
+        return Err(JotDeckError::InvalidOperation(
+            "Column description must not contain line breaks. Keep it to one short line."
+                .to_string(),
+        ));
+    }
+    let len = description.chars().count();
+    if len > query::MAX_COLUMN_DESCRIPTION_LENGTH {
+        return Err(JotDeckError::InvalidOperation(format!(
+            "Column description too long: {} chars (max {}). Keep it to one short line.",
+            len,
+            query::MAX_COLUMN_DESCRIPTION_LENGTH
+        )));
+    }
+    Ok(())
+}
+
 fn lookup_idempotent(conn: &Connection, deck_id: &str, key: &str) -> Result<Option<String>> {
     let id: Option<String> = conn
         .query_row(
@@ -522,6 +543,7 @@ pub fn ensure_column(
 ) -> Result<EnsureColumnResult> {
     // 正規化した名前で lookup も作成も行う（raw と trimmed が食い違わないように）。
     let name = normalize_column_name(name)?;
+    validate_column_description(description)?;
 
     // get は書き込みロックを取らずに済ませる（他プロセスの書き込みを待たない）。
     // 作成するときだけ書き込みトランザクションに入り、並行作成に備えて引き直す。
@@ -588,6 +610,9 @@ pub fn update_column(
 ) -> Result<Column> {
     // 改名する場合は ensure_column と同じ正規化・空名拒否を適用する。
     let name = name.map(normalize_column_name).transpose()?;
+    if let Some(Some(description)) = description {
+        validate_column_description(description)?;
+    }
     let tx = write_tx(conn)?;
     ensure_column_writable(&tx, deck_id, column_id, scope)?;
     let before = column_attrs(&column::get_by_id(&tx, column_id)?);
@@ -1091,6 +1116,33 @@ mod tests {
         .unwrap();
         assert_eq!(updated.name, "Renamed");
         assert_eq!(updated.description.as_deref(), Some("new axis"));
+    }
+
+    #[test]
+    fn column_description_over_limit_is_rejected() {
+        let f = setup();
+        let at_limit = "あ".repeat(query::MAX_COLUMN_DESCRIPTION_LENGTH);
+        let r = ensure_column(&f.conn, &f.deck_id, "Fits", &at_limit, false, &sc(), &au()).unwrap();
+        assert_eq!(r.column.description.as_deref(), Some(at_limit.as_str()));
+
+        let long = "a".repeat(query::MAX_COLUMN_DESCRIPTION_LENGTH + 1);
+        let err = ensure_column(&f.conn, &f.deck_id, "Long", &long, false, &sc(), &au()).unwrap_err();
+        let JotDeckError::InvalidOperation(msg) = err else { panic!("expected InvalidOperation") };
+        assert!(msg.contains("141 chars (max 140)"), "{msg}");
+        let err = update_column(&f.conn, &f.deck_id, &f.public_col, None, Some(Some(&long)), None, &sc(), &au()).unwrap_err();
+        assert!(matches!(err, JotDeckError::InvalidOperation(_)));
+    }
+
+    #[test]
+    fn column_description_with_line_break_is_rejected() {
+        let f = setup();
+        let err = ensure_column(&f.conn, &f.deck_id, "Multi", "one\ntwo", false, &sc(), &au()).unwrap_err();
+        assert!(matches!(err, JotDeckError::InvalidOperation(_)));
+        let err = update_column(&f.conn, &f.deck_id, &f.public_col, None, Some(Some("one\r\ntwo")), None, &sc(), &au()).unwrap_err();
+        assert!(matches!(err, JotDeckError::InvalidOperation(_)));
+        // Clearing is always allowed.
+        let cleared = update_column(&f.conn, &f.deck_id, &f.public_col, None, Some(None), None, &sc(), &au()).unwrap();
+        assert!(cleared.description.is_none());
     }
 
     #[test]

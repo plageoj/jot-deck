@@ -605,13 +605,17 @@ fn delete_card_def() -> Value {
 fn ensure_column_def() -> Value {
     json!({
         "name": "ensure_column",
-        "description": "Get-or-create a column by name in a Deck (idempotent). Returns the column's ULID and whether it was created. If a visible column with that name exists it is returned unchanged; otherwise a new one is created at the end. A one-line `description` of what belongs in the column is optional but sharpens where cards get routed. Prefer this over guessing a column id.",
+        "description": "Get-or-create a column by name in a Deck (idempotent). Returns the column's ULID and whether it was created. If a visible column with that name exists it is returned unchanged; otherwise a new one is created at the end. A `description` of what belongs in the column (one short line, ≤140 chars) is optional but sharpens where cards get routed. Prefer this over guessing a column id.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "deck_id": deck_id_prop(),
                 "name": { "type": "string", "description": "Column name (the get-or-create key)." },
-                "description": { "type": "string", "description": "Optional one-line description of what belongs in this column (classification axis). Used only when the column is created." },
+                "description": {
+                    "type": "string",
+                    "maxLength": query::MAX_COLUMN_DESCRIPTION_LENGTH,
+                    "description": "Optional description of what belongs in this column (classification axis): one short line, ≤140 chars, no line breaks. Used only when the column is created."
+                },
                 "private": { "type": "boolean", "description": "Create it hidden from all connections (default false)." }
             },
             "required": ["name"],
@@ -629,7 +633,11 @@ fn update_column_def() -> Value {
             "properties": {
                 "column_id": { "type": "string", "description": "Column ULID to update." },
                 "name": { "type": "string", "description": "New name." },
-                "description": { "type": "string", "description": "New one-line description; empty string clears it." },
+                "description": {
+                    "type": "string",
+                    "maxLength": query::MAX_COLUMN_DESCRIPTION_LENGTH,
+                    "description": "New description: one short line, ≤140 chars, no line breaks. Empty string clears it."
+                },
                 "private": { "type": "boolean", "description": "Hide the column from all connections. Irreversible from this connection — you won't be able to touch the column afterward." }
             },
             "required": ["column_id"],
@@ -1141,6 +1149,33 @@ mod tests {
         assert_eq!(resp["result"]["isError"], false);
         assert_eq!(structured(&resp)["name"], "Renamed");
         assert_eq!(structured(&resp)["description"], "new axis");
+    }
+
+    #[test]
+    fn column_description_limit_is_advertised_and_enforced() {
+        let (bridge, col_id, _) = bridge_with_data();
+        let described = call(&bridge, 1, "describe_deck", json!({}));
+        assert_eq!(structured(&described)["constraints"]["max_column_description_length"], 140);
+
+        let req = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }).to_string();
+        let tools: Value = serde_json::from_str(&bridge.handle_message(&req).unwrap()).unwrap();
+        for name in ["ensure_column", "update_column"] {
+            let def = tools["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == name)
+                .unwrap();
+            assert_eq!(def["inputSchema"]["properties"]["description"]["maxLength"], 140, "{name}");
+        }
+
+        let long = "a".repeat(141);
+        let too_long = call(&bridge, 3, "update_column", json!({ "column_id": col_id, "description": long }));
+        assert_eq!(too_long["result"]["isError"], true);
+        let text = too_long["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("max 140"), "{text}");
+        let multi_line = call(&bridge, 4, "ensure_column", json!({ "name": "New", "description": "a\nb" }));
+        assert_eq!(multi_line["result"]["isError"], true);
     }
 
     #[test]

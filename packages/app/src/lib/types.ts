@@ -22,6 +22,10 @@ export interface Column {
   deleted_at: string | null;
 }
 
+/** Maximum length of a column description, in characters (code points). Keep
+ * in sync with `MAX_COLUMN_DESCRIPTION_LENGTH` in crates/core/repository/query.rs. */
+export const MAX_COLUMN_DESCRIPTION_LENGTH = 140;
+
 /** Tag regex pattern source (without flags). Keep in sync with crates/core/repository/tag.rs */
 export const TAG_PATTERN = String.raw`#([\w\u3040-\u309f\u30a0-\u30ff\u4e00-\u9faf]+)`;
 

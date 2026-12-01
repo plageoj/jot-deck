@@ -25,7 +25,12 @@ const ACTIONS_WITHOUT_LOADED_DECK = new Set([
 
 /** Palette commands that act on the board through UI callbacks rather than
  * `executeAction`, so they need the same guard. */
-const BOARD_COMMANDS = new Set(["createColumn", "renameColumn", "deleteColumn"]);
+const BOARD_COMMANDS = new Set([
+  "createColumn",
+  "renameColumn",
+  "editColumnDescription",
+  "deleteColumn",
+]);
 
 export class ActionDispatcher {
   private readonly data: DeckData;
@@ -37,6 +42,7 @@ export class ActionDispatcher {
   onRenameDeck: (() => void) | null = null;
   onDeleteDeck: (() => void) | null = null;
   onRenameColumn: (() => void) | null = null;
+  onEditColumnDescription: (() => void) | null = null;
   onDeleteColumn: (() => void) | null = null;
   onStartEdit: (cardId: string, entry?: EditEntry) => void | Promise<void> = (cardId) =>
     this.focus.startEdit(cardId);
@@ -423,6 +429,9 @@ export class ActionDispatcher {
         break;
       case "renameColumn":
         this.onRenameColumn?.();
+        break;
+      case "editColumnDescription":
+        this.onEditColumnDescription?.();
         break;
       case "deleteColumn":
         this.onDeleteColumn?.();

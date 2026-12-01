@@ -124,7 +124,7 @@ export const mockBackend: Partial<DatabaseBackend> = {
   updateColumn: (id, name, description, isPrivate) =>
     Promise.resolve({
       ...makeColumn(id, "deck-1", {
-        description: description ?? null,
+        description: description || null,
         private: isPrivate ?? false,
       }),
       name: name ?? `${id}-name`,
