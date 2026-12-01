@@ -146,6 +146,7 @@ fn initialize(scope: &ReporterScope) -> Value {
         "capabilities": scope.policy().capabilities_json(),
         "constraints": {
             "max_card_length": query::MAX_CARD_LENGTH,
+            "max_column_description_length": query::MAX_COLUMN_DESCRIPTION_LENGTH,
             "max_writes_per_min": scope.max_writes_per_min(),
         },
     })

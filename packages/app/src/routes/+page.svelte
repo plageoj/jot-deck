@@ -22,7 +22,11 @@
   } from "#lib/components/index.ts";
   import { DeckData, type EditSession } from "#lib/deckData.svelte.ts";
   import { CursorMemory } from "#lib/cursorMemory.ts";
-  import { columnRenameToCommit, type ColumnRename } from "#lib/columnRename.ts";
+  import {
+    columnRenameToCommit,
+    type ColumnRename,
+    type ColumnRenameField,
+  } from "#lib/columnRename.ts";
   import { FocusManager } from "#lib/focusManager.svelte.ts";
   import { ActionDispatcher } from "#lib/actionDispatcher.svelte.ts";
   import {
@@ -173,6 +177,10 @@
     actions.onRenameColumn = () => {
       const col = data.columns[focus.focusedColumnIndex];
       if (col) handleRenameColumn(col);
+    };
+    actions.onEditColumnDescription = () => {
+      const col = data.columns[focus.focusedColumnIndex];
+      if (col) handleRenameColumn(col, "description");
     };
     actions.onDeleteColumn = () => {
       const col = data.columns[focus.focusedColumnIndex];
@@ -331,10 +339,16 @@
     deletingDeck = deck;
   }
 
-  function handleRenameColumn(column: Column) {
+  /** Opens the header edit, or refocuses it when already open for `column`.
+   * Without a `field`, a refocus returns to the input last used. */
+  function handleRenameColumn(column: Column, field?: ColumnRenameField) {
     const current = columnRename;
     if (current?.columnId === column.id) {
-      columnRename = { ...current, focusRequest: current.focusRequest + 1 };
+      columnRename = {
+        ...current,
+        field: field ?? current.field,
+        focusRequest: current.focusRequest + 1,
+      };
       return;
     }
     commitColumnRename();
@@ -344,7 +358,10 @@
       deckId,
       columnId: column.id,
       originalName: column.name,
+      originalDescription: column.description ?? "",
       draft: column.name,
+      descriptionDraft: column.description ?? "",
+      field: field ?? "name",
       focusRequest: 1,
     };
   }
@@ -353,8 +370,8 @@
     const rename = columnRename;
     if (!rename) return;
     columnRename = null;
-    const name = columnRenameToCommit(rename, data.currentDeck?.id ?? null, data.columns);
-    if (name) void data.renameColumn(rename.columnId, name);
+    const changes = columnRenameToCommit(rename, data.currentDeck?.id ?? null, data.columns);
+    if (changes) void data.editColumn(rename.columnId, changes);
   }
 
   // A deck switch unmounts the rename input; save its draft the way a card
@@ -366,6 +383,12 @@
   function handleDeleteColumn(column: Column) {
     deletingColumn = column;
   }
+
+  // While a palette is open, the header keeps the look of the mode it returns to.
+  const boardFocusMode = $derived.by((): "column" | "card" => {
+    const mode = focus.focusMode === "command" ? focus.previousFocusMode : focus.focusMode;
+    return mode === "column" ? "column" : "card";
+  });
 
   let totalCardCount = $derived(
     Object.values(data.cardsByColumn).reduce((sum, cards) => sum + cards.length, 0),
@@ -439,6 +462,7 @@
       columns={data.columns}
       cardsByColumn={data.cardsByColumn}
       focusedColumnIndex={focus.focusedColumnIndex}
+      focusMode={boardFocusMode}
       focusedCardIndex={focus.focusMode === "card" ? focus.focusedCardIndex : -1}
       editingCardId={focus.editingCardId}
       editSession={editSession === releasingEditSession ? null : editSession}
@@ -461,6 +485,12 @@
       {columnRename}
       onRenameDraftChange={(draft) => {
         if (columnRename) columnRename = { ...columnRename, draft };
+      }}
+      onDescriptionDraftChange={(descriptionDraft) => {
+        if (columnRename) columnRename = { ...columnRename, descriptionDraft };
+      }}
+      onRenameFieldChange={(field) => {
+        if (columnRename && columnRename.field !== field) columnRename = { ...columnRename, field };
       }}
       onCommitRename={commitColumnRename}
       onCancelRename={() => (columnRename = null)}

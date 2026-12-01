@@ -247,6 +247,28 @@ describe("DeckData CRUD", () => {
     );
   });
 
+  it("editColumn undoes a name and description change in one step", async () => {
+    const column = () => data.columns.find((c) => c.id === "col-active");
+    await data.editColumn("col-active", { name: "Renamed Col", description: "Raw ideas" });
+    expect(column()).toMatchObject({ name: "Renamed Col", description: "Raw ideas" });
+
+    await data.history.undo();
+    expect(column()).toMatchObject({ name: "col-active-name", description: null });
+    expect(data.history.canUndo).toBe(false);
+
+    await data.history.redo();
+    expect(column()).toMatchObject({ name: "Renamed Col", description: "Raw ideas" });
+    // Only undo / redo write back old values past the description limit.
+    expect(state.updateColumnCalls.map((c) => c.restore)).toEqual([false, true, true]);
+  });
+
+  it("editColumn keeps fields it does not change", async () => {
+    const column = () => data.columns.find((c) => c.id === "col-active");
+    await data.editColumn("col-active", { name: "Later" });
+    await data.editColumn("col-active", { description: "Someday" });
+    expect(column()).toMatchObject({ name: "Later", description: "Someday" });
+  });
+
   it("createColumn appends a new column with empty cards array", async () => {
     const before = data.columns.length;
     const col = await data.createColumn();

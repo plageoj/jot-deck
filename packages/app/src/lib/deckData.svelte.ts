@@ -13,6 +13,7 @@ import { UndoStack } from "./undoStack";
 import { ReporterStreamController } from "./reporterStream";
 import { ExternalChangeEvents } from "./externalChangeEvents";
 import { CardEditSessions, type EditSession } from "./cardEditSessions";
+import type { ColumnRenameChanges } from "./columnRename";
 
 export type { EditSession };
 
@@ -501,35 +502,72 @@ export class DeckData {
     return this.db.listRunningReporters();
   }
 
-  private async renameColumnImpl(id: string, name: string): Promise<Column> {
-    const updated = await this.db.updateColumn(id, name);
+  /** `restore` marks an undo / redo: it writes back values the column had
+   * before, so a description over the length limit can be restored too. */
+  private async editColumnImpl(
+    id: string,
+    changes: ColumnRenameChanges,
+    restore = false,
+  ): Promise<Column> {
+    const updated = await this.db.updateColumn(
+      id,
+      changes.name,
+      changes.description,
+      undefined,
+      restore,
+    );
     this.columns = this.columns.map((c) => (c.id === id ? updated : c));
     return updated;
   }
 
-  async renameColumn(id: string, name: string, record = true): Promise<Column | null> {
-    const previousName = this.columns.find((c) => c.id === id)?.name;
+  /** Updates a column's name and/or description (an empty description clears
+   * it) as one undoable step. */
+  async editColumn(
+    id: string,
+    changes: ColumnRenameChanges,
+    record = true,
+  ): Promise<Column | null> {
+    const previous = this.columns.find((c) => c.id === id);
     const generation = this.history.currentGeneration;
     try {
-      const updated = await this.renameColumnImpl(id, name);
-      if (record && previousName !== undefined && previousName !== name) {
-        this.history.push(
-          {
-            undo: async () => {
-              await this.renameColumnImpl(id, previousName);
+      const updated = await this.editColumnImpl(id, changes);
+      if (record && previous) {
+        const before: ColumnRenameChanges = {};
+        if (changes.name !== undefined && changes.name !== previous.name) {
+          before.name = previous.name;
+        }
+        if (
+          changes.description !== undefined &&
+          changes.description !== (previous.description ?? "")
+        ) {
+          before.description = previous.description ?? "";
+        }
+        if (Object.keys(before).length > 0) {
+          const after: ColumnRenameChanges = {};
+          if (before.name !== undefined) after.name = changes.name;
+          if (before.description !== undefined) after.description = changes.description;
+          this.history.push(
+            {
+              undo: async () => {
+                await this.editColumnImpl(id, before, true);
+              },
+              redo: async () => {
+                await this.editColumnImpl(id, after, true);
+              },
             },
-            redo: async () => {
-              await this.renameColumnImpl(id, name);
-            },
-          },
-          generation,
-        );
+            generation,
+          );
+        }
       }
       return updated;
     } catch (e) {
-      this.error = `Failed to rename column: ${e}`;
+      this.error = `Failed to update column: ${e}`;
       return null;
     }
+  }
+
+  async renameColumn(id: string, name: string, record = true): Promise<Column | null> {
+    return this.editColumn(id, { name }, record);
   }
 
   async createColumn(record = true): Promise<Column | null> {

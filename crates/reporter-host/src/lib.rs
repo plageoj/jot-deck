@@ -444,6 +444,32 @@ mod tests {
     }
 
     #[test]
+    fn column_description_limit_is_advertised_and_enforced() {
+        let (conn, deck_id, col_id, _, _) = deck_with_data();
+        let (init, _) = call(&conn, &deck_id, "initialize", json!({}));
+        assert_eq!(init["result"]["constraints"]["max_column_description_length"], 140);
+        let (desc, _) = call(&conn, &deck_id, "deck.describe", json!({}));
+        assert_eq!(desc["result"]["constraints"]["max_column_description_length"], 140);
+
+        let long = "a".repeat(141);
+        let (resp, committed) = call(
+            &conn,
+            &deck_id,
+            "column.update",
+            json!({ "column_id": col_id, "description": long }),
+        );
+        assert!(resp["error"]["message"].as_str().unwrap().contains("max 140"), "{resp}");
+        assert!(committed.is_none());
+        let (resp, _) = call(
+            &conn,
+            &deck_id,
+            "column.ensure",
+            json!({ "name": "New", "description": "one\ntwo" }),
+        );
+        assert!(resp["error"].is_object(), "{resp}");
+    }
+
+    #[test]
     fn unknown_method_is_method_not_found() {
         let (conn, deck_id, _, _, _) = deck_with_data();
         let (resp, _) = call(&conn, &deck_id, "card.explode", json!({}));

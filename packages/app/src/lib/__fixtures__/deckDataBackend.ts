@@ -35,6 +35,12 @@ export const deckState = {
   moveCardCalls: [] as Array<{ id: string; position: number }>,
   moveCardToColumnCalls: [] as Array<{ id: string; columnId: string }>,
   updateCardScoreCalls: [] as Array<{ id: string; delta: number }>,
+  updateColumnCalls: [] as Array<{
+    id: string;
+    name?: string;
+    description?: string;
+    restore?: boolean;
+  }>,
   reporters: [] as ReporterConfig[],
   runningReporters: [] as string[],
   reporterCalls: [] as string[][],
@@ -59,6 +65,7 @@ export function resetDeckState(): void {
   deckState.moveCardCalls = [];
   deckState.moveCardToColumnCalls = [];
   deckState.updateCardScoreCalls = [];
+  deckState.updateColumnCalls = [];
   deckState.reporters = [];
   deckState.runningReporters = [];
   deckState.reporterCalls = [];
@@ -121,14 +128,21 @@ export const mockBackend: Partial<DatabaseBackend> = {
         position: params.position,
       }),
     ),
-  updateColumn: (id, name, description, isPrivate) =>
-    Promise.resolve({
-      ...makeColumn(id, "deck-1", {
-        description: description ?? null,
-        private: isPrivate ?? false,
-      }),
-      name: name ?? `${id}-name`,
-    }),
+  updateColumn: (id, name, description, isPrivate, restore) => {
+    deckState.updateColumnCalls.push({ id, name, description, restore });
+    // Partial update like the real backends: omitted fields keep their value.
+    const current =
+      deckState.columns.find((c) => c.id === id) ??
+      ({ ...makeColumn(id, "deck-1"), name: `${id}-name` } satisfies Column);
+    const updated: Column = {
+      ...current,
+      name: name ?? current.name,
+      description: description === undefined ? current.description : description || null,
+      private: isPrivate ?? current.private,
+    };
+    deckState.columns = deckState.columns.map((c) => (c.id === id ? updated : c));
+    return Promise.resolve(updated);
+  },
   createCard: (params) => {
     const card = makeCard(uniqueId("new-card"), params.column_id, {
       content: params.content,

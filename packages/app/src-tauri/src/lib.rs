@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use jot_deck_core::{
     create_file_db,
-    repository::{card, column, deck, setting, tag},
+    repository::{card, column, deck, setting, tag, write},
     run_cleanup_batch,
     Card, Column, Connection, Deck, NewCard, NewColumn, NewDeck, SortOrder, Tag,
 };
@@ -144,12 +144,22 @@ fn update_column(
     name: Option<String>,
     description: Option<String>,
     private: Option<bool>,
+    restore: Option<bool>,
 ) -> CommandResult<Column> {
     let conn = get_conn(&state)?;
-    // description: フロントは常に希望する完全な値を送る。空文字は NULL クリア扱い。
+    // description: None は据え置き、空文字は NULL クリア扱い。
     let description_arg = description
         .as_deref()
         .map(|s| if s.is_empty() { None } else { Some(s) });
+    // 説明の上限（1 行・140 字）は GUI の更新にも課す。保存済みと同じ値は通し、既存の
+    // 長い説明を自動では拒否しない（書き換えるときだけ効く）。`restore` は Undo / Redo が
+    // 以前あった値を戻す書き込みで、新しい入力ではないので上限を課さない（上限より長い
+    // 既存の説明も Undo で戻せるように）。
+    if let (false, Some(Some(new_description))) = (restore.unwrap_or(false), description_arg) {
+        if column::get_by_id(&conn, &id)?.description.as_deref() != Some(new_description) {
+            write::validate_column_description(new_description)?;
+        }
+    }
     column::update(&conn, &id, name.as_deref(), description_arg, private).map_err(Into::into)
 }
 
