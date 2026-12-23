@@ -578,27 +578,34 @@ export class WasmBackend implements DatabaseBackend {
   ): Promise<Card> {
     await this.init();
     const db = this.ensureDb();
-    const card = await this.getCard(id);
-    if (card.updated_at !== expectedUpdatedAt) {
-      throw new Error("Card was modified since it was read");
-    }
     const now = this.now();
+    const cutoff = new Date(Date.now() - LOCK_LEASE_MS).toISOString();
+    let applied = false;
     db.run("BEGIN");
     try {
+      // Mirrors the Rust core: a live occupancy lock (stream or hand edit) blocks the write.
       db.run(
-        "UPDATE cards SET content = ?, updated_at = ? WHERE id = ? AND updated_at = ?",
-        [content, now, id, expectedUpdatedAt],
+        `UPDATE cards SET content = ?, updated_at = ?
+         WHERE id = ? AND updated_at = ? AND deleted_at IS NULL
+           AND (locked_by IS NULL OR locked_at IS NULL OR locked_at < ?)`,
+        [content, now, id, expectedUpdatedAt, cutoff],
       );
-      if (db.getRowsModified() !== 1) {
-        throw new Error("Card was modified since it was read");
-      }
-      await this.syncCardTags(id, content);
+      applied = db.getRowsModified() === 1;
+      if (applied) await this.syncCardTags(id, content);
       db.run("COMMIT");
     } catch (error) {
       db.run("ROLLBACK");
       throw error;
     }
-    return this.getCard(id);
+
+    const card = await this.getCard(id);
+    if (applied) return card;
+    if (card.deleted_at) throw new Error("Cannot update deleted card");
+    // Like the core, report the lock first: re-reading does not help while it is held.
+    if (card.locked_by && card.locked_at && card.locked_at >= cutoff) {
+      throw new Error(`Card is locked by ${card.locked_by}`);
+    }
+    throw new Error("Card was modified since it was read");
   }
 
   async updateCardContentCasOwned(

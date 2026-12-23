@@ -50,6 +50,7 @@ flowchart LR
 `append_card` / `patch_card` / `move_card` / `delete_card` / `ensure_column` / `update_column` / `move_column`
 
 * **`patch_card` は `expected_updated_at` を必須にする。** 無条件の上書きは公開しない（`002-data-structure.md` §3.3）。
+* **他者が編集中・ストリーム中のカードへの patch と delete は拒否する**（`002-data-structure.md` §3.1）。占有の解放かリースの失効を待って再試行させる。
 * **移動はアンカー（どのカードの前 / 後）で指定する。** 生の position より並行編集に強い。
 * **カラムの作成は get-or-create（`ensure_column`）だけにする。** 自由な作成を許すと、再送による重複や `ToDo` / `Tasks` のような似た列の乱立を招く。
 * **`append_card` は `idempotency_key` を受ける。** ホストの再送で重複カードを作らないため。

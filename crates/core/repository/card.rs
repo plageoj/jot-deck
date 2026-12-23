@@ -225,13 +225,31 @@ fn classify_write_failure(
     }
 }
 
+/// `card` が `now` 時点で有効な占有ロック（リース内の `locked_by`）を持つか（002）。
+/// SQL 側の `locked_by IS NULL OR locked_at IS NULL OR locked_at < cutoff`（＝未占有）の否定。
+pub fn has_live_lock(card: &Card, now: DateTime<Utc>) -> bool {
+    let cutoff = now - chrono::Duration::seconds(LOCK_LEASE_SECONDS);
+    card.locked_by.is_some() && card.locked_at.is_some_and(|locked_at| locked_at >= cutoff)
+}
+
+/// 有効な占有ロックで書き込みを拒否したときの `Conflict` メッセージ。
+pub fn locked_conflict_message(card: &Card) -> String {
+    format!(
+        "Card is locked by {} (being edited or streamed); re-read and retry after the lock is released or its {}-second lease expires",
+        card.locked_by.as_deref().unwrap_or("another editor"),
+        LOCK_LEASE_SECONDS
+    )
+}
+
 /// 楽観ロック（compare-and-swap）付きで content を更新する（002）。
 ///
-/// `expected_updated_at` が現在の `updated_at` と一致するときだけ適用し、`updated_at`
-/// を進める。一致しなければ（読んだ後に他者が更新済み）`Conflict` を返す ―― 呼び出し
-/// 側は再読込して再試行する。占有ロックとは独立で、ロックを取らない短い確定編集どうし
-/// のロスト更新を防ぐ。判定と更新は 1 本の条件付き UPDATE で行うため、複数プロセスが
-/// 同一ファイルを開いていても取り違えない。
+/// `expected_updated_at` が現在の `updated_at` と一致し、**かつ誰も有効な占有ロックを
+/// 持っていない**ときだけ適用し、`updated_at` を進める。占有ロックを取らない確定書き込み
+/// （MCP `patch_card` / Reporter `card.patch`）の経路で、ストリーム中・手編集中のカードを
+/// 上書きしない（占有者の確定で黙って上書きされるのを防ぐ, 002）。読んだ後に他者が
+/// 更新済みなら CAS 不一致の、占有中ならロック競合の `Conflict` を返す ―― 呼び出し側は
+/// 再読込（またはロック解放を待って）再試行する。判定と更新は 1 本の条件付き UPDATE で
+/// 行うため、複数プロセスが同一ファイルを開いていても取り違えない（TOCTOU なし）。
 pub fn update_content_cas(
     conn: &Connection,
     id: &str,
@@ -239,9 +257,18 @@ pub fn update_content_cas(
     expected_updated_at: DateTime<Utc>,
 ) -> Result<Card> {
     let now = Utc::now();
+    let cutoff = lock_timestamp(now - chrono::Duration::seconds(LOCK_LEASE_SECONDS));
     let affected = conn.execute(
-        "UPDATE cards SET content = ?1, updated_at = ?2 WHERE id = ?3 AND updated_at = ?4 AND deleted_at IS NULL",
-        params![content, now.to_rfc3339(), id, expected_updated_at.to_rfc3339()],
+        "UPDATE cards SET content = ?1, updated_at = ?2
+         WHERE id = ?3 AND updated_at = ?4 AND deleted_at IS NULL
+           AND (locked_by IS NULL OR locked_at IS NULL OR locked_at < ?5)",
+        params![
+            content,
+            now.to_rfc3339(),
+            id,
+            expected_updated_at.to_rfc3339(),
+            cutoff
+        ],
     )?;
 
     if affected == 1 {
@@ -249,12 +276,20 @@ pub fn update_content_cas(
         return get_by_id(conn, id);
     }
 
-    // 0 行更新: 存在しない/削除済み or updated_at 不一致。区別して返す。
+    // 0 行更新: 存在しない/削除済み or 占有中 or updated_at 不一致。区別して返す。
+    // 占有中を先に判定する：ロック中は CAS を合わせて再試行しても通らないため。
     Err(classify_write_failure(
         conn,
         id,
         "Cannot update deleted card",
-        |_| "Card was modified since it was read (expected_updated_at mismatch)".to_string(),
+        |card| {
+            // UPDATE と同じ `now` で判定し、その間にリースが切れても理由を取り違えない。
+            if has_live_lock(card, now) {
+                locked_conflict_message(card)
+            } else {
+                "Card was modified since it was read (expected_updated_at mismatch)".to_string()
+            }
+        },
     ))
 }
 
@@ -449,7 +484,7 @@ pub fn commit_stream_and_release(
         |card| {
             match card.locked_by.as_deref() {
             Some(h) if h == holder => format!(
-                "Stream lock for card {} held by {} has expired (lease elapsed); re-acquire before committing",
+                "Stream lock for card {} held by {} has expired (lease elapsed); re-acquire, then re-read and reconcile the card before committing",
                 id, holder
             ),
             other => format!(
@@ -1203,6 +1238,48 @@ mod tests {
 
         // 最新値でならもう一度通る。
         update_content_cas(&conn, &card.id, "second", fresh.updated_at).unwrap();
+    }
+
+    #[test]
+    fn test_update_content_cas_rejects_locked_card() {
+        let (conn, _, column_id) = setup();
+        let card = new_card(&conn, &column_id);
+        acquire_lock(&conn, &card.id, "reporter:a").unwrap();
+
+        // updated_at は一致していても、他者の有効な占有中は Conflict（ロック競合として）。
+        let err = update_content_cas(&conn, &card.id, "patched", card.updated_at).unwrap_err();
+        match err {
+            JotDeckError::Conflict(msg) => assert!(msg.contains("locked by reporter:a"), "{msg}"),
+            other => panic!("expected Conflict, got {other:?}"),
+        }
+        assert_eq!(get_by_id(&conn, &card.id).unwrap().content, "hello");
+
+        // 占有者の確定は通り、patch が黙って上書きされる状況は生じない。
+        let committed = commit_stream_and_release(&conn, &card.id, "reporter:a", "streamed").unwrap();
+        assert_eq!(committed.content, "streamed");
+
+        // 解放後は最新の updated_at で通る。
+        update_content_cas(&conn, &card.id, "patched", committed.updated_at).unwrap();
+    }
+
+    #[test]
+    fn test_update_content_cas_passes_after_lease_expiry() {
+        let (conn, _, column_id) = setup();
+        let card = new_card(&conn, &column_id);
+        acquire_lock(&conn, &card.id, "reporter:a").unwrap();
+        let stale = lock_timestamp(Utc::now() - chrono::Duration::seconds(LOCK_LEASE_SECONDS + 60));
+        conn.execute(
+            "UPDATE cards SET locked_at = ?1 WHERE id = ?2",
+            params![stale, card.id],
+        )
+        .unwrap();
+
+        let updated = update_content_cas(&conn, &card.id, "patched", card.updated_at).unwrap();
+        assert_eq!(updated.content, "patched");
+
+        // 失効したロックの元所有者は、もう確定できない。
+        let err = commit_stream_and_release(&conn, &card.id, "reporter:a", "streamed").unwrap_err();
+        assert!(matches!(err, JotDeckError::Conflict(_)));
     }
 
     #[test]

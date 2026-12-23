@@ -410,6 +410,11 @@ pub fn end_card_stream(
 
 /// カードを論理削除する（`delete_card`）。物理削除・復元はエージェントに公開せず、
 /// 30 日後の cleanup とユーザの削除スタックに委ねる（008）。
+///
+/// 他者が有効な占有ロックを持つカード（ストリーム中・手編集中）は `Conflict` で拒否する。
+/// 削除すると占有者の確定（`card.stream.end` / エディタ保存）が失敗し、書きかけが失われる
+/// ため（002）。判定は `BEGIN IMMEDIATE` の書き込みトランザクション内で行うので、
+/// 判定と削除の間に他プロセスがロックを取ることはない。
 pub fn delete_card(
     conn: &Connection,
     deck_id: &str,
@@ -418,7 +423,10 @@ pub fn delete_card(
     author: &Author,
 ) -> Result<Card> {
     let tx = write_tx(conn)?;
-    writable_card(&tx, deck_id, card_id, scope)?;
+    let target = writable_card(&tx, deck_id, card_id, scope)?;
+    if card::has_live_lock(&target, Utc::now()) {
+        return Err(JotDeckError::Conflict(card::locked_conflict_message(&target)));
+    }
     card::soft_delete(&tx, card_id)?;
     record_change(
         &tx,
@@ -1428,6 +1436,65 @@ mod tests {
         assert!(matches!(err, JotDeckError::Conflict(_)));
         let after = card::get_by_id(&f.conn, &card.id).unwrap();
         assert_eq!(after.content, "draft");
+    }
+
+    #[test]
+    fn patch_conflicts_while_card_is_streaming() {
+        let f = setup();
+        let card = append_card(&f.conn, &f.deck_id, &f.public_col, "draft", None, &sc(), &au()).unwrap();
+        begin_card_stream(&f.conn, &f.deck_id, &card.id, "reporter:1", &sc()).unwrap();
+        // Another connection reads the current updated_at and patches: the live
+        // stream lock rejects it, so stream.end cannot silently overwrite it.
+        let read = card::get_by_id(&f.conn, &card.id).unwrap();
+        let err = patch_card(&f.conn, &f.deck_id, &card.id, "patched", read.updated_at, &sc(), &au()).unwrap_err();
+        assert!(matches!(err, JotDeckError::Conflict(ref m) if m.contains("locked by reporter:1")), "{err:?}");
+        let committed =
+            end_card_stream(&f.conn, &f.deck_id, &card.id, "reporter:1", "final", &sc(), &au()).unwrap();
+        assert_eq!(committed.content, "final");
+        // The rejected patch left no change record; only append and stream are recorded.
+        let ops: Vec<String> = f
+            .conn
+            .prepare("SELECT op FROM change_history WHERE target_id = ?1 ORDER BY rowid")
+            .unwrap()
+            .query_map(params![card.id], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(!ops.iter().any(|op| op == "patch_card"), "{ops:?}");
+        // After release, a patch with the fresh updated_at goes through.
+        patch_card(&f.conn, &f.deck_id, &card.id, "patched", committed.updated_at, &sc(), &au()).unwrap();
+    }
+
+    #[test]
+    fn delete_conflicts_while_card_is_streaming() {
+        let f = setup();
+        let card = append_card(&f.conn, &f.deck_id, &f.public_col, "draft", None, &sc(), &au()).unwrap();
+        begin_card_stream(&f.conn, &f.deck_id, &card.id, "reporter:1", &sc()).unwrap();
+        let err = delete_card(&f.conn, &f.deck_id, &card.id, &sc(), &au()).unwrap_err();
+        assert!(matches!(err, JotDeckError::Conflict(_)));
+        assert!(card::get_by_id(&f.conn, &card.id).unwrap().deleted_at.is_none());
+        // Once the lease has expired the card can be deleted.
+        f.conn
+            .execute(
+                "UPDATE cards SET locked_at = '2000-01-01T00:00:00.000000000Z' WHERE id = ?1",
+                params![card.id],
+            )
+            .unwrap();
+        let deleted = delete_card(&f.conn, &f.deck_id, &card.id, &sc(), &au()).unwrap();
+        assert!(deleted.deleted_at.is_some());
+    }
+
+    #[test]
+    fn move_is_allowed_while_card_is_streaming() {
+        let f = setup();
+        let other = make_column(&f, "Other");
+        let card = append_card(&f.conn, &f.deck_id, &f.public_col, "draft", None, &sc(), &au()).unwrap();
+        begin_card_stream(&f.conn, &f.deck_id, &card.id, "reporter:1", &sc()).unwrap();
+        move_card(&f.conn, &f.deck_id, &card.id, Some(&other), None, None, &sc(), &au()).unwrap();
+        let committed =
+            end_card_stream(&f.conn, &f.deck_id, &card.id, "reporter:1", "final", &sc(), &au()).unwrap();
+        assert_eq!(committed.column_id, other);
+        assert_eq!(committed.content, "final");
     }
 
     #[test]

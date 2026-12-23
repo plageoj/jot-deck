@@ -79,6 +79,60 @@ describe("WasmBackend GUI card edit surface", () => {
     expect((await backend.getTagsByDeck(deck.id)).map((tag) => tag.name)).toEqual(["new"]);
   });
 
+  it("rejects an unowned CAS update while the card is locked, naming the lock over a stale version", async () => {
+    const backend = new WasmBackend();
+    const deck = await backend.createDeck({ name: "Test deck" });
+    const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
+    const card = await backend.createCard({ column_id: column.id, content: "before" });
+    await backend.acquireCardLock(card.id, "owner");
+
+    await expect(
+      backend.updateCardContentCas(card.id, "after", card.updated_at),
+    ).rejects.toThrow("Card is locked by owner");
+    await expect(
+      backend.updateCardContentCas(card.id, "after", "stale-version"),
+    ).rejects.toThrow("Card is locked by owner");
+    expect((await backend.getCard(card.id)).content).toBe("before");
+
+    await backend.releaseCardLock(card.id, "owner");
+    await expect(
+      backend.updateCardContentCas(card.id, "after", "stale-version"),
+    ).rejects.toThrow("Card was modified since it was read");
+    const updated = await backend.updateCardContentCas(card.id, "after", card.updated_at);
+    expect(updated.content).toBe("after");
+  });
+
+  it("allows an unowned CAS update once the lease has expired", async () => {
+    const backend = new WasmBackend();
+    const deck = await backend.createDeck({ name: "Test deck" });
+    const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
+    const card = await backend.createCard({ column_id: column.id, content: "before" });
+    await backend.acquireCardLock(card.id, "owner");
+
+    const later = Date.now() + 121_000;
+    vi.useFakeTimers({ toFake: ["Date"], now: later });
+    try {
+      const updated = await backend.updateCardContentCas(card.id, "after", card.updated_at);
+      expect(updated.content).toBe("after");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects an unowned CAS update of a soft-deleted card", async () => {
+    const backend = new WasmBackend();
+    const deck = await backend.createDeck({ name: "Test deck" });
+    const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
+    const card = await backend.createCard({ column_id: column.id, content: "before" });
+    await backend.deleteCard(card.id);
+    const deleted = await backend.getCard(card.id);
+
+    await expect(
+      backend.updateCardContentCas(card.id, "after", deleted.updated_at),
+    ).rejects.toThrow("Cannot update deleted card");
+    expect((await backend.getCard(card.id)).content).toBe("before");
+  });
+
   it("does not let a non-owner save or release another editor's lease", async () => {
     const backend = new WasmBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
