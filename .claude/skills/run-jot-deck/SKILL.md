@@ -7,7 +7,7 @@ description: Run, launch, build, drive, or screenshot the Jot Deck app. Use when
 
 Jot Deck is a Tauri v2 desktop app (Rust backend + Svelte 5 / SvelteKit frontend).
 Its frontend detects the absence of `__TAURI_INTERNALS__` and **falls back to an
-in-browser WASM SQLite backend** (see `docs/004-e2e-testing.md`), so the entire UI
+in-browser WASM SQLite backend** (`packages/app/src/lib/db/wasm-backend.ts`), so the entire UI
 runs in a plain browser — **no Rust / Tauri / webkit2gtk toolchain needed**. That
 browser path is the layer nearly every PR here touches (keybindings, palettes,
 focus, cards), and it's what this skill drives.

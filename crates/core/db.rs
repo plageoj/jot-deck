@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS settings (
     updated_at TEXT NOT NULL
 );
 
--- 冪等な append の写像（008-mcp-server.md §5）。同一 (deck, key) の再送は新規作成せず
+-- 冪等な append の写像（008-mcp-server.md）。同一 (deck, key) の再送は新規作成せず
 -- 既存カード id を返す。Deck 単位でスコープする。今は MCP append_card が使うが、機構
 -- 自体は書き込み口に依らないので caller-neutral な名前にしておく。
 -- card_id / deck_id は ON DELETE CASCADE で親に従属させる: カードの物理削除
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     FOREIGN KEY (deck_id) REFERENCES decks(id) ON DELETE CASCADE
 );
 
--- 外部からの書き込み（MCP / Reporter）の変更履歴（008-mcp-server.md §5.1）。
+-- 外部からの書き込み（MCP / Reporter）の変更履歴（008-mcp-server.md）。
 -- 1 書き込み = 1 行。before / after は変更した属性だけの JSON（作成は before が
 -- NULL）。target_id には FK を張らない:
 -- 履歴は対象の物理削除後も保持期間（30 日、cleanup）まで残す。Deck 削除では消す。
@@ -118,7 +118,7 @@ CREATE INDEX IF NOT EXISTS idx_change_history_created_at ON change_history(creat
 ///
 /// トランザクション外では `BEGIN IMMEDIATE`、既に内側なら `SAVEPOINT` を張るので、
 /// Repository 関数（それぞれ自前でトランザクションを張る）を `write` 層が外側の
-/// トランザクションで包み、変更と変更履歴（008 §5.1）を 1 つにまとめられる。
+/// トランザクションで包み、変更と変更履歴（008）を 1 つにまとめられる。
 /// IMMEDIATE は最初から書き込みロックを取り、WAL で他プロセスと共有するとき読み
 /// →書きの昇格で `SQLITE_BUSY` になるのを避ける。`commit` せずに drop すると
 /// ロールバックする。
@@ -192,7 +192,7 @@ pub fn init_db(conn: &Connection) -> Result<()> {
 /// で列の有無を確認してから `ALTER TABLE` する。新規 DB では `SCHEMA` が既に
 /// 最新なので何もしない。
 fn migrate(conn: &Connection) -> Result<()> {
-    // columns.description / columns.private（008-mcp-server.md §4.5 / 002 §1.2）
+    // columns.description / columns.private（008-mcp-server.md / 002）
     if !column_exists(conn, "columns", "description")? {
         add_column_ignoring_duplicate(conn, "ALTER TABLE columns ADD COLUMN description TEXT")?;
     }
@@ -202,7 +202,7 @@ fn migrate(conn: &Connection) -> Result<()> {
             "ALTER TABLE columns ADD COLUMN private INTEGER NOT NULL DEFAULT 0",
         )?;
     }
-    // cards.locked_by / cards.locked_at（002 §5 カード編集の競合制御）
+    // cards.locked_by / cards.locked_at（カード編集の競合制御 → 002）
     if !column_exists(conn, "cards", "locked_by")? {
         add_column_ignoring_duplicate(conn, "ALTER TABLE cards ADD COLUMN locked_by TEXT")?;
     }
@@ -279,7 +279,7 @@ pub fn create_in_memory() -> Result<Connection> {
 /// ファイルベースのデータベースを作成する。
 ///
 /// GUI・CLI・MCP ブリッジが同一ファイルを同時に開けるよう、WAL モードと
-/// busy_timeout を有効化する（008-mcp-server.md §3）。WAL は接続ごとではなく
+/// busy_timeout を有効化する（008-mcp-server.md）。WAL は接続ごとではなく
 /// DB ファイルの永続属性なので、最初に開いたプロセスが設定すれば以降も維持される。
 pub fn create_file_db(path: &str) -> Result<Connection> {
     let conn = Connection::open(path)?;

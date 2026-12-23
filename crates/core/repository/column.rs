@@ -251,7 +251,7 @@ pub fn get_by_deck_id(conn: &Connection, deck_id: &str) -> Result<Vec<Column>> {
 ///
 /// 各引数は `None` のとき現在値を据え置く。`description` は `Some(Some(s))` で
 /// 設定、`Some(None)` で NULL クリア。`private` はユーザが本体 UI で立てる
-/// MCP 可視性フラグ（008-mcp-server.md §4.5）。
+/// MCP 可視性フラグ（008-mcp-server.md）。
 pub fn update(
     conn: &Connection,
     id: &str,

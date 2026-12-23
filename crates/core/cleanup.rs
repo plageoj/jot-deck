@@ -55,7 +55,7 @@ pub fn cleanup_with_threshold(conn: &mut Connection, threshold: &str) -> Result<
         [],
     )?;
 
-    // 5. 保持期間を過ぎた変更履歴を削除（008-mcp-server.md §5.1）
+    // 5. 保持期間を過ぎた変更履歴を削除（008-mcp-server.md）
     result.deleted_history = tx.execute(
         "DELETE FROM change_history WHERE created_at < ?1",
         params![threshold],

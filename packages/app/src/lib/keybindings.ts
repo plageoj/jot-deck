@@ -436,7 +436,7 @@ export function formatSequence(
 
 /**
  * Keys a browser keeps for itself — no `preventDefault` reaches them — so they
- * only work in the desktop app (docs/009-web-demo.md §6). Every action they
+ * only work in the desktop app (docs/009-web-demo.md). Every action they
  * trigger by default stays reachable in the browser through another binding
  * or the command palette.
  */

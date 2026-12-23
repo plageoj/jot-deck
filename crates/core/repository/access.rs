@@ -6,7 +6,7 @@
 //! Reporter JSON-RPC methods), maps [`AccessError`] onto its own error shape,
 //! and adds what is genuinely its own (MCP tool schemas and resources, Reporter
 //! change events). Keeping the policy and the result shapes here means a new
-//! field or rule lands on both transports at once (007 §3.2: auth semantics
+//! field or rule lands on both transports at once (007: auth semantics
 //! must not diverge).
 //!
 //! A connection's [`AccessPolicy`] combines four limits:
@@ -34,7 +34,7 @@ use crate::repository::history::Author;
 use crate::repository::query;
 use crate::repository::write::{self, WriteScope};
 
-/// 1 接続あたりの書き込み上限（回/分）の既定値（007 §8 / 008 §5）。
+/// 1 接続あたりの書き込み上限（回/分）の既定値（007 / 008）。
 pub const DEFAULT_MAX_WRITES_PER_MIN: usize = 120;
 
 // ---- errors ----

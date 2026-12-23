@@ -1,10 +1,10 @@
-//! Deck-scoped read queries backing the MCP read surface (008-mcp-server.md §4.2).
+//! Deck-scoped read queries backing the MCP read surface (008-mcp-server.md).
 //!
 //! Every function is fixed to a single connection Deck and enforces read
 //! visibility in SQL — deleted and `private` columns (and their cards) are never
 //! returned. This is the trust boundary: the MCP bridge is an untrusted helper
 //! process, so filtering lives here in the core repository, not in the bridge
-//! (008-mcp-server.md §4.5).
+//! (008-mcp-server.md).
 
 use chrono::{DateTime, Utc};
 use rusqlite::types::Value;
@@ -14,11 +14,11 @@ use serde::Serialize;
 use crate::error::{JotDeckError, Result};
 use crate::repository::{deck, tag};
 
-/// `search_cards` / `recent_cards` の既定取得件数（008-mcp-server.md §4.2）。
+/// `search_cards` / `recent_cards` の既定取得件数（008-mcp-server.md）。
 pub const DEFAULT_QUERY_LIMIT: usize = 20;
 /// `limit` の上限。暴走した大量取得を抑える backstop。
 pub const MAX_QUERY_LIMIT: usize = 100;
-/// 1 カードの最大文字数 backstop（008-mcp-server.md §5）。describe_deck が公開する。
+/// 1 カードの最大文字数 backstop（008-mcp-server.md）。describe_deck が公開する。
 pub const MAX_CARD_LENGTH: usize = 4000;
 /// カラム説明の最大文字数（1 行）。ヘッダーに収まる長さに抑える。describe_deck が公開する。
 pub const MAX_COLUMN_DESCRIPTION_LENGTH: usize = 140;
@@ -149,7 +149,7 @@ pub(crate) fn is_column_visible(conn: &Connection, deck_id: &str, column_id: &st
 
 /// Deck の可視カラム一覧（position 昇順、非削除・非 private）を返す。
 ///
-/// read 可視性制御で除外されたカラムは ID すら返さない（008-mcp-server.md §4.5）。
+/// read 可視性制御で除外されたカラムは ID すら返さない（008-mcp-server.md）。
 pub fn list_columns(conn: &Connection, deck_id: &str) -> Result<Vec<ColumnSummary>> {
     let mut stmt = conn.prepare(
         "SELECT col.id, col.name, col.description, col.position,
@@ -176,7 +176,7 @@ pub fn list_columns(conn: &Connection, deck_id: &str) -> Result<Vec<ColumnSummar
 }
 
 /// カードを ID 取得する。可視範囲外・削除済み・別 Deck のカードは存在を漏らさない
-/// ため NotFound を返す（008-mcp-server.md §4.5）。
+/// ため NotFound を返す（008-mcp-server.md）。
 pub fn read_card(conn: &Connection, deck_id: &str, card_id: &str) -> Result<CardDetail> {
     let detail = conn
         .query_row(
@@ -214,7 +214,7 @@ pub fn read_card(conn: &Connection, deck_id: &str, card_id: &str) -> Result<Card
     Ok(CardDetail { tags, ..detail })
 }
 
-/// FTS + タグ/スコア/カラムでカードを検索する（008-mcp-server.md §4.2）。
+/// FTS + タグ/スコア/カラムでカードを検索する（008-mcp-server.md）。
 ///
 /// 全文検索（docs/003-roadmap.md）が入るまでは本文の LIKE 部分一致。可視範囲外カラムを
 /// `column_id` で明示指定した場合は空ではなく Unauthorized を返す。
@@ -343,7 +343,7 @@ fn run_summary_query(conn: &Connection, sql: &str, args: Vec<Value>) -> Result<V
     Ok(summaries)
 }
 
-/// 接続 Deck の実行時実体（可視カラム）と制約値を 1 回で返す（008-mcp-server.md §4.6）。
+/// 接続 Deck の実行時実体（可視カラム）と制約値を 1 回で返す（008-mcp-server.md）。
 pub fn describe_deck(conn: &Connection, deck_id: &str) -> Result<DeckDescription> {
     let d = deck::get_by_id(conn, deck_id)?;
     let columns = list_columns(conn, deck_id)?;

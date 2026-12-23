@@ -19,7 +19,7 @@ export type { EditSession };
 
 const LAST_DECK_KEY = "jot-deck:last-deck-id";
 /** Shared `settings` key the MCP bridge reads to flag the `active` deck in
- * `list_decks` — a hint for agents, not a default (008-mcp-server.md §4.5).
+ * `list_decks` — a hint for agents, not a default (008-mcp-server.md).
  * Value: the deck ULID as JSON. Keep in sync with `setting::ACTIVE_DECK_KEY`
  * in crates/core. */
 export const ACTIVE_DECK_SETTING_KEY = "active_deck_id";
@@ -54,7 +54,7 @@ export class DeckData {
   deckTags = $state<Tag[]>([]);
   activeTagFilter = $state<string | null>(null);
   filteredCardIds = $state<Set<string> | null>(null);
-  // Ephemeral streaming overlay (007-reporter-protocol.md §4 / §8): card_id →
+  // Ephemeral streaming overlay (007-reporter-protocol.md): card_id →
   // in-progress text pushed by a Reporter's `card.stream.delta`. Kept separate
   // from `cardsByColumn` so DB-backed cards stay untouched — deltas never hit
   // SQLite. A card with an entry here renders the streamed text read-only and
@@ -66,7 +66,7 @@ export class DeckData {
   // Bumped by every deck load; only the latest load may commit its snapshot.
   // Session-only control state — never persisted.
   private deckLoadGeneration = 0;
-  // Generic Undo/Redo (001-keybindings.md §4.4). Session-scoped — cleared on
+  // Generic Undo/Redo (001-keybindings.md). Session-scoped — cleared on
   // deck switch in `selectDeck`, never persisted.
   readonly history = new UndoStack();
   private readonly editSessions = new CardEditSessions({
@@ -347,7 +347,7 @@ export class DeckData {
     }
   }
 
-  // --- External change observation (008-mcp-server.md §3) ---
+  // --- External change observation (008-mcp-server.md) ---
   // The Rust side polls `PRAGMA data_version` (~1s) and emits `external-db-change`
   // when another process (CLI / MCP bridge) commits to the shared DB. Each
   // debounced observation bumps `externalChangeTick`; a single $effect in the

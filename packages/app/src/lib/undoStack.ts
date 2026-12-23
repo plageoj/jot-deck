@@ -5,7 +5,7 @@ export interface UndoEntry {
 }
 
 /**
- * In-memory command-pattern undo/redo stack (001-keybindings.md §4.4).
+ * In-memory command-pattern undo/redo stack (001-keybindings.md).
  * Session-scoped only — never persisted, and the caller clears it on deck
  * switch. Pushing a new entry drops the redo stack, matching standard
  * undo/redo semantics.

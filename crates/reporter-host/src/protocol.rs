@@ -1,4 +1,4 @@
-//! JSON-RPC 2.0 envelope and error codes of the Reporter protocol (007 §6.1).
+//! JSON-RPC 2.0 envelope and error codes of the Reporter protocol (007).
 //!
 //! The Reporter is the client: it sends requests over its stdout, the host (Jot
 //! Deck) answers on the Reporter's stdin. This module holds the envelope, the
@@ -25,13 +25,13 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 
 // Application-defined codes (server-error range) mapping the domain errors the
-// Reporter must distinguish (007 §6.1 / §7): scope/CAS/rate-limit outcomes.
+// Reporter must distinguish (007): scope/CAS/rate-limit outcomes.
 pub const UNAUTHORIZED: i64 = -32001;
 pub const NOT_FOUND: i64 = -32002;
 pub const INVALID_OPERATION: i64 = -32003;
-/// CAS mismatch or occupancy conflict (002 §5) — re-read and retry.
+/// CAS mismatch or occupancy conflict (002) — re-read and retry.
 pub const CONFLICT: i64 = -32004;
-/// Capability disabled or per-Reporter rate limit exceeded (007 §2.3 scope).
+/// Capability disabled or per-Reporter rate limit exceeded (007).
 pub const POLICY_DENIED: i64 = -32005;
 
 impl RpcError {
@@ -91,7 +91,7 @@ pub fn error_response(id: &Value, err: &RpcError) -> String {
 
 /// `card.stream.delta` — a mid-stream chunk. Ephemeral: it never touches the DB,
 /// so it is parsed by `peek_ephemeral` and pushed straight to the frontend
-/// overlay rather than going through `dispatch` (007 §4 / §8.2).
+/// overlay rather than going through `dispatch` (007).
 #[derive(Debug, Clone, Deserialize)]
 pub struct StreamDelta {
     pub card_id: String,

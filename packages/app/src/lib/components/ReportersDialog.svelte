@@ -38,7 +38,7 @@
   let dialogRef = $state<HTMLDialogElement | null>(null);
 
   // Reporters are child processes of the desktop app; a browser can only point
-  // there (docs/009-web-demo.md §5).
+  // there (docs/009-web-demo.md).
   const desktop = isTauri();
 
   let configs = $state<ReporterConfig[]>([]);
@@ -70,7 +70,7 @@
   let draftArgs = $state("");
   let draftEnv = $state("");
   let formError = $state<string | null>(null);
-  // Auth scope (007 §2.3). `draftDecks` applies unless `draftAllDecks` is on;
+  // Auth scope (007). `draftDecks` applies unless `draftAllDecks` is on;
   // `draftDeny` holds the capabilities switched off; `draftMaxWrites` is blank
   // for the host default; the allowlist only applies when
   // `draftRestrictColumns` is on.

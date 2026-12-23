@@ -6,7 +6,7 @@
 //! and `jot_deck_core::write` (writes). The target Deck is a per-call `deck_id`
 //! argument (omissible only when `JOT_DECK_DECK_ID` pins the connection to a
 //! single Deck; a pin listing several Decks limits which ones it may name);
-//! `jot_deck_core::deck_scope` resolves it (008 §4.5). `private`/deleted
+//! `jot_deck_core::deck_scope` resolves it (008). `private`/deleted
 //! filtering, deck-boundary enforcement and `deck_id` validation live in those
 //! core modules, which are the trust boundary.
 //!
@@ -21,7 +21,7 @@
 //! (append/edit/delete/structure), a per-connection write rate limit, a write
 //! column allowlist (`JOT_DECK_WRITE_COLUMNS`) — and shapes the results. This
 //! crate adds the MCP framing, tool schemas, resources, and write attribution
-//! logging (008 §5).
+//! logging (008).
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -44,7 +44,7 @@ const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_NAME: &str = "jot-deck";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Resource carrying the pinned Deck's `describe_deck` payload (008 §4.6).
+/// Resource carrying the pinned Deck's `describe_deck` payload (008).
 const SCHEMA_URI: &str = "deck://schema";
 
 /// Tauri bundle identifier — keep in sync with packages/app/src-tauri/tauri.conf.json.
@@ -75,7 +75,7 @@ pub fn resolve_db_path() -> Option<String> {
     default_db_path().map(|p| p.to_string_lossy().into_owned())
 }
 
-/// Primer loaded into the host's system context on `initialize` (008 §4.6).
+/// Primer loaded into the host's system context on `initialize` (008).
 const INSTRUCTIONS: &str = "\
 Jot Deck exposes local Decks as a read/write knowledge base. Hierarchy: Deck > Column > Card. \
 A Card is a tweet-sized atomic note. Start with `list_decks` to pick a Deck (`active` marks the \
@@ -129,9 +129,9 @@ fn parse_write_scope(raw: &str) -> WriteScope {
 pub struct BridgeConfig {
     pub capabilities: Capabilities,
     pub max_writes_per_min: usize,
-    /// Columns this connection may write to (008 §4.5). Unrestricted by default.
+    /// Columns this connection may write to (008). Unrestricted by default.
     pub write_scope: WriteScope,
-    /// Opaque id identifying this connection in write-attribution logs (008 §5).
+    /// Opaque id identifying this connection in write-attribution logs (008).
     pub connection_id: String,
 }
 
@@ -179,7 +179,7 @@ impl BridgeConfig {
 
 /// The MCP bridge over one connection. What the connection may do — which
 /// Decks, which write verbs, how fast, which columns — is its `policy`
-/// (`jot_deck_core::access`, shared with the Reporter host → 008 §4.5 / §5).
+/// (`jot_deck_core::access`, shared with the Reporter host → 008).
 pub struct Bridge {
     conn: Connection,
     policy: AccessPolicy,
@@ -219,7 +219,7 @@ impl Bridge {
     }
 
     /// Who this connection's writes are attributed to in the change history
-    /// (008 §5.1): the connection id, labelled with the MCP client's name.
+    /// (008): the connection id, labelled with the MCP client's name.
     fn author(&self) -> Author {
         let client_name = self
             .client_name
@@ -310,15 +310,15 @@ impl Bridge {
         match result {
             Ok(data) => success(id, tool_ok(data)),
             // Tool-level failures come back as a result with isError:true so the
-            // model reads the message and self-corrects (008 §4.6), rather than a
+            // model reads the message and self-corrects (008), rather than a
             // transport error.
             Err(e) => success(id, tool_err(&e.to_string())),
         }
     }
 
-    // ---- write tools (008 §4.1) ----
+    // ---- write tools (008) ----
 
-    /// Run a write tool and log it to stderr for connection attribution (008 §5).
+    /// Run a write tool and log it to stderr for connection attribution (008).
     /// stdout carries JSON-RPC, so audit lines go to stderr where MCP hosts
     /// capture them. The capability / rate-limit gates run inside the op.
     fn write(
@@ -434,7 +434,7 @@ impl Bridge {
 impl Bridge {
     /// Tools this connection exposes: the read surface always, plus each write
     /// tool whose capability is enabled (denied verbs are hidden so the agent
-    /// won't attempt them → 008 §4.6).
+    /// won't attempt them → 008).
     fn tool_defs(&self) -> Vec<Value> {
         let caps = self.policy.capabilities();
         let mut defs = read_tool_defs();
@@ -465,7 +465,7 @@ fn deck_id_prop() -> Value {
     })
 }
 
-/// Read-surface tool definitions with input schemas and teaching descriptions (008 §4.6).
+/// Read-surface tool definitions with input schemas and teaching descriptions (008).
 fn read_tool_defs() -> Vec<Value> {
     vec![
         json!({
@@ -1297,7 +1297,7 @@ mod tests {
         assert!(structured(&resp)["capabilities"]["write_columns"].is_null());
     }
 
-    // ---- multi-deck (call-scoped deck_id → 008 §4.5) ----
+    // ---- multi-deck (call-scoped deck_id → 008) ----
 
     /// Two decks with one public column and card each, served by an unpinned
     /// bridge. Returns (bridge, [(deck_id, column_id, card_id); 2]).

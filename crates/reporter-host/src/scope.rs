@@ -1,10 +1,10 @@
-//! Per-Reporter authorization scope (007 §2.3).
+//! Per-Reporter authorization scope (007).
 //!
 //! Spawning only guarantees the parent/child relationship, not that the
 //! registered binary is benign, so identity and write permission are carried by
 //! this scope — not by the fact that the host spawned the Reporter. The policy
 //! itself is `jot_deck_core::access::AccessPolicy`, the same type the MCP bridge
-//! uses (008 §5), so the two transports can't drift apart (007 §3.2): a
+//! uses (008), so the two transports can't drift apart (007): a
 //! registration's Decks, capabilities, rate limit and column allowlist become
 //! exactly the limits an MCP connection configured the same way would get.
 //!
@@ -20,7 +20,7 @@ use jot_deck_core::write::WriteScope;
 pub struct ReporterScope {
     policy: AccessPolicy,
     /// Opaque id identifying this Reporter in the change history and as the
-    /// occupancy-lock holder while it streams (002 §5.2 `locked_by`).
+    /// occupancy-lock holder while it streams (002 `locked_by`).
     pub reporter_id: String,
 }
 
@@ -41,7 +41,7 @@ impl ReporterScope {
     /// `deck_ids`: `None` lets each call address any Deck; a list limits the
     /// Reporter to those Decks (one Deck lets calls omit `deck_id`).
     /// `allowed_columns`: `None` = every visible column; a list narrows writes
-    /// to those columns and disables `column.ensure` creation (008 §4.5).
+    /// to those columns and disables `column.ensure` creation (008).
     pub fn new(
         deck_ids: Option<Vec<String>>,
         capabilities: Capabilities,
@@ -79,7 +79,7 @@ impl ReporterScope {
     }
 
     /// Who this Reporter's writes are attributed to in the change history
-    /// (008 §5.1). The GUI labels it from the registration.
+    /// (008). The GUI labels it from the registration.
     pub fn author(&self) -> Author {
         Author::reporter(self.reporter_id.clone())
     }
