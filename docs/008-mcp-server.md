@@ -71,7 +71,7 @@ flowchart LR
 
 ### 4.4 可視性スコープ
 
-* **Deck を対象とする tool には、呼び出しごとに `deck_id` を明示する。** `describe_deck`、`list_columns`、`search_cards`、`recent_cards`、`ensure_column` が該当する。省略できるのは、`JOT_DECK_DECK_ID` で 1 つに固定した接続だけ。カードやカラムの ID を受け取る tool は、その ID から Deck を決めるため `deck_id` を取らない。
+* **Deck を対象とする tool には、呼び出しごとに `deck_id` を明示する。** `describe_deck`、`list_columns`、`search_cards`、`recent_cards`、`ensure_column` が該当する。省略できるのは、`JOT_DECK_DECK_ID` で 1 つに固定した接続だけ。検索系の `column_id` は絞り込みの条件であり、指定しても `deck_id` は省略できない。特定のカードやカラムを操作する tool は、その ID から Deck を決めるため `deck_id` を取らない。
 * **暗黙の既定 Deck は持たない。** GUI の状態で対象を決めると、ユーザーが Deck を切り替えた瞬間に、同じ呼び出しが黙って別の Deck を読み書きする。GUI で最後に開いた Deck は、`list_decks` の `active` でヒントとして伝える。
 * **`private` カラムは、設定によらずすべての接続から読み書きできない。** ユーザーが GUI で 1 か所設定すれば済むようにする。
 * **絞り込みは必ず core で行う。** エージェントはプロンプトインジェクションで操作され得るため、エージェント側の振る舞いに頼らない。
