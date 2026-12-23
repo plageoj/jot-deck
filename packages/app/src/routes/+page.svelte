@@ -60,7 +60,7 @@
   let appName = $state<string | null>(isTauri ? null : browserAppName);
 
   // A phone or tablet has no keyboard to drive the board with; say so once
-  // (docs/009-web-demo.md §4.2). Dismissing it leaves the board usable.
+  // (docs/009-web-demo.md). Dismissing it leaves the board usable.
   let showTouchNotice = $state(
     !isTauri && window.matchMedia("(pointer: coarse) and (max-width: 768px)").matches,
   );
@@ -501,7 +501,7 @@
       }}
       onCancelEdit={(session) => data.cancelCardEdit(session)}
       onStartEdit={(cardId) => {
-        // A card being streamed by a Reporter is read-only (007 §7).
+        // A card being streamed by a Reporter is read-only (007).
         if (data.isStreaming(cardId)) return;
         void startCardEdit(cardId);
       }}

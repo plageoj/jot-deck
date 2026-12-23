@@ -31,7 +31,7 @@
   }: Props = $props();
 
   // A deck in the browser's in-memory DB is out of reach of the external MCP
-  // bridge, so neither copy action means anything there (docs/009 §5).
+  // bridge, so neither copy action means anything there (docs/009).
   const desktop = isTauri();
 
   let idCopied = $state(false);
@@ -50,7 +50,7 @@
   }
 
   /** Copy the deck's ULID, e.g. for JOT_DECK_DECK_ID, whose comma list limits
-   * an MCP connection to the decks it names (docs/008-mcp-server.md §4.5). */
+   * an MCP connection to the decks it names (docs/008-mcp-server.md). */
   async function copyDeckId() {
     if (!currentDeck) return;
     if (await writeClipboard(currentDeck.id)) {
@@ -62,7 +62,7 @@
 
   /** Copy a full, paste-ready mcpServers config snippet. The desktop app fills
    * in the bundled bridge path; the DB path is derived by the bridge itself, and
-   * the snippet reaches every deck (no deck pin → docs/008-mcp-server.md §4.5).
+   * the snippet reaches every deck (no deck pin → docs/008-mcp-server.md).
    * Falls back to copying just the deck id when generating the snippet fails. */
   async function copyConfig() {
     if (!currentDeck) return;

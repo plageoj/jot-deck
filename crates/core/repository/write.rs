@@ -1,8 +1,8 @@
-//! Deck-scoped write operations backing the MCP write surface (008-mcp-server.md §4.1).
+//! Deck-scoped write operations backing the MCP write surface (008-mcp-server.md).
 //!
 //! Like `query.rs`, this is the trust boundary: visibility (deck membership,
 //! `private`, deleted) is enforced here in core, never in the untrusted bridge
-//! (008 §4.5). Writes only touch columns/cards inside the connection Deck's
+//! (008). Writes only touch columns/cards inside the connection Deck's
 //! visible range; anything outside is reported as `NotFound` (cards, to avoid
 //! leaking existence) or `Unauthorized` (an explicitly named column).
 //!
@@ -15,7 +15,7 @@
 //! and delegates the mutation.
 //!
 //! Each mutation runs in one transaction together with its change-history row
-//! (`history`, 008 §5.1), attributed to the caller's [`Author`].
+//! (`history`, 008), attributed to the caller's [`Author`].
 
 use std::collections::HashSet;
 
@@ -29,7 +29,7 @@ use crate::models::{Card, Column, NewCard};
 use crate::repository::history::{self, Author, ChangeOp};
 use crate::repository::{card, column, query};
 
-/// 接続の書き込みスコープ（008 §4.5 の write allowlist）。
+/// 接続の書き込みスコープ（008 の write allowlist）。
 ///
 /// `None`＝制限なし（`private` を除く Deck 全体が書き込み可、＝ゼロ設定 KB の既定）。
 /// `Some(set)`＝その ULID 集合のカラムだけに絞る（read より狭くてよい write allowlist）。
@@ -55,13 +55,13 @@ impl WriteScope {
     }
 
     /// allowlist 未指定（全許可）か。`ensure_column` の新規作成可否に使う
-    /// （allowlist 明示時は create 無効 → 008 §4.5）。
+    /// （allowlist 明示時は create 無効 → 008）。
     pub fn is_unrestricted(&self) -> bool {
         self.allowed_columns.is_none()
     }
 
     /// 実効書き込みスコープの報告用。制限なしなら `None`、allowlist ありなら
-    /// その column ULID を（安定順で）返す（describe_deck が晒す → 008 §4.6）。
+    /// その column ULID を（安定順で）返す（describe_deck が晒す → 008）。
     pub fn allowed_columns(&self) -> Option<Vec<String>> {
         self.allowed_columns.as_ref().map(|set| {
             let mut v: Vec<String> = set.iter().cloned().collect();
@@ -94,7 +94,7 @@ fn ensure_column_visible(conn: &Connection, deck_id: &str, column_id: &str) -> R
 }
 
 /// 指定カラムが可視かつ **write allowlist 内**（書き込み可能）であることを検証する。
-/// 明示指定されたカラムが範囲外なら Unauthorized（008 §4.5 の除外カラム挙動）。
+/// 明示指定されたカラムが範囲外なら Unauthorized（008 の除外カラム挙動）。
 fn ensure_column_writable(
     conn: &Connection,
     deck_id: &str,
@@ -112,7 +112,7 @@ fn ensure_column_writable(
 }
 
 /// 指定カードが接続 Deck の可視カラムに属し、生存していることを検証して返す。
-/// 可視範囲外・削除済み・別 Deck・不在はいずれも存在を漏らさず NotFound（008 §4.5）。
+/// 可視範囲外・削除済み・別 Deck・不在はいずれも存在を漏らさず NotFound（008）。
 fn visible_card(conn: &Connection, deck_id: &str, card_id: &str) -> Result<Card> {
     let not_found = || JotDeckError::NotFound(format!("Card not found: {}", card_id));
     let c = card::get_by_id(conn, card_id).map_err(|_| not_found())?;
@@ -128,7 +128,7 @@ fn visible_card(conn: &Connection, deck_id: &str, card_id: &str) -> Result<Card>
 /// 書き込み対象のカードを検証して返す。可視でなければ NotFound（存在を漏らさない）。
 /// 可視だが write allowlist 外のカラムに属す場合は Unauthorized ―― カードの存在自体は
 /// read 面（allowlist で絞られない）で既に辿れるため、漏洩ではなく権限エラーが妥当
-/// （008 §4.5 の `patch_card`/`delete_card` 行）。
+/// （008）。
 fn writable_card(
     conn: &Connection,
     deck_id: &str,
@@ -145,7 +145,7 @@ fn writable_card(
     Ok(card)
 }
 
-/// カード本文の長さ backstop を検査する（008 §5）。これは**外部エージェント書き込みの
+/// カード本文の長さ backstop を検査する（008）。これは**外部エージェント書き込みの
 /// 抑止**（暴走 append の backstop）であり、GUI/CLI の手編集に課す普遍的な不変条件では
 /// ない ―― だから `card::create` / `update_content_cas` ではなく、この MCP 書き込み面に
 /// 置く。超過時は分割を促すエラーを返し、エージェントを正しい振る舞いへ誘導する。
@@ -271,7 +271,7 @@ fn column_attrs(c: &Column) -> Value {
 /// カラム末尾にカードを作成する（`append_card`）。
 ///
 /// `idempotency_key` を添えると、同一 (deck, key) の再送は新規作成せず既存カードを
-/// 返す（ホスト再送での重複防止 → 008 §5）。position 採番・ULID 発番・`#tag` 抽出は
+/// 返す（ホスト再送での重複防止 → 008）。position 採番・ULID 発番・`#tag` 抽出は
 /// `card` リポジトリが担う。
 pub fn append_card(
     conn: &Connection,
@@ -332,7 +332,7 @@ pub fn append_card(
 }
 
 /// 既存カードの本文を確定 edit する（`patch_card`）。楽観ロック（`expected_updated_at`
-/// の compare-and-swap）で lost update を防ぐ（002 §5.3）。
+/// の compare-and-swap）で lost update を防ぐ（002）。
 pub fn patch_card(
     conn: &Connection,
     deck_id: &str,
@@ -360,9 +360,9 @@ pub fn patch_card(
 }
 
 /// ストリーム開始 ―― 対象カードを Reporter 占有としてロック取得する（`card.stream.begin`,
-/// 007 §6.2 / §7）。可視カード（別 Deck / private / 削除済みは `NotFound`）に対し
+/// 007）。可視カード（別 Deck / private / 削除済みは `NotFound`）に対し
 /// `card::acquire_lock` を呼び、他者が有効占有中なら `Conflict`。取得成功でロック済みカードを
-/// 返す。`holder` は Reporter の識別子（占有ロックの `locked_by`, 002 §5.2）。
+/// 返す。`holder` は Reporter の識別子（占有ロックの `locked_by`, 002）。
 pub fn begin_card_stream(
     conn: &Connection,
     deck_id: &str,
@@ -374,7 +374,7 @@ pub fn begin_card_stream(
     card::acquire_lock(conn, card_id, holder)
 }
 
-/// ストリーム終了 ―― 最終テキストを commit しロックを解放する（`card.stream.end`, 007 §6.2）。
+/// ストリーム終了 ―― 最終テキストを commit しロックを解放する（`card.stream.end`, 007）。
 ///
 /// ストリーム中は占有ロックが排他制御なので、CAS（`patch_card` の `expected_updated_at`）は
 /// 取らない ―― 代わりに **`holder` がロックを保持している間だけ書く**。確認・書き込み・解放を
@@ -409,7 +409,7 @@ pub fn end_card_stream(
 }
 
 /// カードを論理削除する（`delete_card`）。物理削除・復元はエージェントに公開せず、
-/// 30 日後の cleanup とユーザの削除スタックに委ねる（008 §4.1）。
+/// 30 日後の cleanup とユーザの削除スタックに委ねる（008）。
 pub fn delete_card(
     conn: &Connection,
     deck_id: &str,
@@ -436,7 +436,7 @@ pub fn delete_card(
 
 /// カードをカラム間移動 / 並べ替えする（`move_card`）。
 ///
-/// 移動先は接続 Deck 内の可視カラムに限る（Deck 越え不可 → 008 §4.4）。順序は生の
+/// 移動先は接続 Deck 内の可視カラムに限る（Deck 越え不可 → 008）。順序は生の
 /// position ではなく **アンカー**（`before_card_id` / `after_card_id`）で表明し、実際の
 /// position は本体が採番する。どちらも省略すると移動先の末尾。両方指定はエラー。
 /// 同じ位置への move は no-op（再送に安全）。
@@ -487,7 +487,7 @@ pub fn move_card(
     Ok(moved)
 }
 
-// ---- 構造再編（008 §4.1）: カラムの作成/更新/並べ替え ----
+// ---- 構造再編（008）: カラムの作成/更新/並べ替え ----
 
 /// `ensure_column` の結果。`created` が true なら新規作成、false なら既存取得（get）。
 #[derive(Debug, Clone)]
@@ -528,7 +528,7 @@ fn normalize_column_name(name: &str) -> Result<&str> {
 ///
 /// 書き込みスコープ内に同名カラムがあればそれを返す（get）。無ければ末尾に作成する
 /// （create）。ただし **write allowlist を明示した接続では create は不可**（固定集合の
-/// 意図と排他 → 008 §4.5）で `InvalidOperation` を返す ―― この可否は `scope` から導出し、
+/// 意図と排他 → 008）で `InvalidOperation` を返す ―― この可否は `scope` から導出し、
 /// 呼び出し側が別引数で渡さない（両者が食い違い「書けないカラムを作る」不整合を防ぐ）。
 /// 既存カラムの get はスコープ内で解決し、allowlist の有無に依らず妨げない。structure
 /// capability の deny は bridge が tool を封じるため、ここへは到達しない。
@@ -1219,7 +1219,7 @@ mod tests {
         assert!(matches!(err, JotDeckError::InvalidOperation(_)));
     }
 
-    // ---- write allowlist (008 §4.5) ----
+    // ---- write allowlist (008) ----
 
     fn make_column(f: &Fixture, name: &str) -> String {
         column::create(
@@ -1336,7 +1336,7 @@ mod tests {
         assert!(matches!(err, JotDeckError::Unauthorized(_)));
     }
 
-    // ---- card.stream.* (007 §6.2 / §7) ----
+    // ---- card.stream.* (007) ----
 
     #[test]
     fn begin_stream_locks_visible_card() {
@@ -1440,7 +1440,7 @@ mod tests {
         assert!(matches!(err, JotDeckError::InvalidOperation(_)));
     }
 
-    // ---- change history (008 §5.1) ----
+    // ---- change history (008) ----
 
     /// Deck の履歴を古い順に (op, target_id, before, after) で。
     fn history_of(f: &Fixture) -> Vec<(ChangeOp, String, Option<Value>, Option<Value>)> {

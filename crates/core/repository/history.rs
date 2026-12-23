@@ -1,4 +1,4 @@
-//! Change history of external writes (008-mcp-server.md §5.1).
+//! Change history of external writes (008-mcp-server.md).
 //!
 //! Every mutation that goes through `jot_deck_core::write` (the MCP bridge and
 //! the Reporter host) records one row here in the same transaction as the
@@ -39,7 +39,7 @@ impl AuthorSource {
     }
 }
 
-/// 書き込み主（008 §5 の帰属）。Activity ビューはこの単位で変更をまとめる。
+/// 書き込み主（008 の帰属）。Activity ビューはこの単位で変更をまとめる。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Author {
     pub source: AuthorSource,

@@ -1,7 +1,7 @@
 /**
  * Card length backstop shared with the core (`query::MAX_CARD_LENGTH`), counted
  * in Unicode code points like Rust's `chars().count()`. The overlay stops
- * growing here (007-reporter-protocol.md §5.1): a Reporter that never commits
+ * growing here (007-reporter-protocol.md): a Reporter that never commits
  * cannot balloon memory or rendering cost, and anything past it could not be
  * committed anyway.
  */

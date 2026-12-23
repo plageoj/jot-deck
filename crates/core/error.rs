@@ -12,11 +12,11 @@ pub enum JotDeckError {
     InvalidOperation(String),
 
     /// アクセス範囲外（private / 接続 Deck 外）のリソースを明示指定したときに返す。
-    /// 存在を漏らさないため、read_card などでは NotFound を優先する（008 §4.5）。
+    /// 存在を漏らさないため、read_card などでは NotFound を優先する（008）。
     #[error("Unauthorized: {0}")]
     Unauthorized(String),
 
-    /// カード編集の競合（002 §5）。占有ロックが他者に握られている、または楽観
+    /// カード編集の競合（002）。占有ロックが他者に握られている、または楽観
     /// ロック（compare-and-swap）の `expected_updated_at` が現在値と一致しない。
     /// 呼び出し側は再読込して再試行する。
     #[error("Conflict: {0}")]

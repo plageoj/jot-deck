@@ -1,4 +1,4 @@
-//! Reporter host layer (007-reporter-protocol.md §2.2).
+//! Reporter host layer (007-reporter-protocol.md).
 //!
 //! Jot Deck spawns each configured Reporter as a child process and **owns the
 //! stdio pipe** (the inverse of the MCP bridge, which Claude spawns). This module
@@ -7,7 +7,7 @@
 //! core — JSON-RPC dispatch onto `jot_deck_core::access` and the per-Reporter
 //! scope — lives in the `jot-deck-reporter-host` crate.
 //!
-//! Lifecycle is subordinate to the parent (007 §2.2): children spawn with
+//! Lifecycle is subordinate to the parent (007): children spawn with
 //! `kill_on_drop`, and a stop aborts the pump task, which drops the child and
 //! kills the process.
 
@@ -36,10 +36,10 @@ use crate::{get_conn, AppState, CommandError, CommandResult};
 /// writes never bump `data_version` and must be signalled explicitly.
 const REPORTER_CHANGE_EVENT: &str = "reporter-change";
 
-/// Tauri event carrying the ephemeral stream lifecycle (007 §6.2): `begin` /
+/// Tauri event carrying the ephemeral stream lifecycle (007): `begin` /
 /// `delta` / `end`. Distinct from `reporter-change` (committed reloads): deltas
 /// are high-frequency, never hit the DB, and must not trigger a column reload —
-/// the frontend applies them to an in-memory overlay (007 §4 / §8).
+/// the frontend applies them to an in-memory overlay (007).
 const REPORTER_STREAM_EVENT: &str = "reporter-stream";
 
 /// Tauri event emitted when a running Reporter's child process ends on its own
@@ -50,8 +50,8 @@ const REPORTER_EXIT_EVENT: &str = "reporter-exit";
 
 /// Persisted registration for one Reporter, stored in a JSON array under the
 /// settings key `reporters`. `command` is the absolute binary path the
-/// power-user registers (007 §2.2); `deck_ids` / `deny` / `max_writes_per_min` /
-/// `allowed_columns` carry the per-Reporter auth scope (007 §2.3) — the same
+/// power-user registers (007); `deck_ids` / `deny` / `max_writes_per_min` /
+/// `allowed_columns` carry the per-Reporter auth scope (007) — the same
 /// limits `JOT_DECK_DECK_ID` / `JOT_DECK_DENY` / `JOT_DECK_MAX_WRITES_PER_MIN` /
 /// `JOT_DECK_WRITE_COLUMNS` put on an MCP connection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -355,7 +355,7 @@ pub fn start_reporter(
             .stdout(Stdio::piped())
             // Reporter diagnostics flow to the host's stderr for audit.
             .stderr(Stdio::inherit())
-            // Parent-subordinate lifecycle: dropping the child kills it (007 §2.2).
+            // Parent-subordinate lifecycle: dropping the child kills it (007).
             .kill_on_drop(true);
 
         let mut child = match cmd.spawn() {
@@ -405,7 +405,7 @@ pub fn start_reporter(
                 continue;
             }
 
-            // Ephemeral fast path: a stream delta never touches the DB (007 §8.2),
+            // Ephemeral fast path: a stream delta never touches the DB (007),
             // so recognize it here and push it straight to the overlay without
             // taking the connection lock or the blocking pool. High-frequency
             // deltas must not queue behind DB work.

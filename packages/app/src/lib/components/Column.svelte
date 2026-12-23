@@ -24,7 +24,7 @@
     filteredCardIds?: Set<string> | null;
     activeTag?: string | null;
     /** card_id → in-progress streamed text for cards receiving a Reporter
-     * stream (007 §6.2). Absent keys render normally. */
+     * stream (007). Absent keys render normally. */
     streamingText?: Record<string, string>;
     /** Numbered link hints shown on one card while picking a link to open. */
     linkHints?: LinkHints | null;

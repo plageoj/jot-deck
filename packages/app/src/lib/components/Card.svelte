@@ -15,7 +15,7 @@
     editEntry?: EditEntry;
     dimmed?: boolean;
     activeTag?: string | null;
-    /** In-progress streamed text from a Reporter (007 §6.2). When non-null the
+    /** In-progress streamed text from a Reporter (007). When non-null the
      * card is read-only and shows an "AI generating" affordance; the streamed
      * text is displayed instead of the committed content. */
     streamingText?: string | null;
@@ -60,7 +60,7 @@
   }: Props = $props();
 
   // A card receiving a stream is read-only: never mount the editor, and show
-  // the streamed text instead of the committed content (007 §7 / §8).
+  // the streamed text instead of the committed content (007).
   let streaming = $derived(streamingText !== null && streamingText !== undefined);
   let displayContent = $derived(streaming ? (streamingText ?? "") : card.content);
 

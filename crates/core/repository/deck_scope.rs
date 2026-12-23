@@ -1,4 +1,4 @@
-//! Which Deck an agent call addresses (008-mcp-server.md §4.5, 007 §2.3).
+//! Which Deck an agent call addresses (008-mcp-server.md, 007).
 //!
 //! A connection (an MCP bridge, or a running Reporter) is either pinned to a
 //! list of Decks (`JOT_DECK_DECK_ID` / a Reporter registration's `deck_ids`) or
@@ -9,7 +9,7 @@
 //! card/column-addressed tools derive it from the id they name. The GUI's last
 //! active Deck is only surfaced as a hint (`DeckSummary::active`). Like
 //! `query.rs`/`write.rs`, this validation lives in core — the transports are
-//! untrusted (008 §4.5).
+//! untrusted (008).
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -92,7 +92,7 @@ impl DeckScope {
             .is_none_or(|ids| ids.iter().any(|id| id == deck_id))
     }
 
-    /// Deck を引数に取る tool の対象 Deck を決める（008 §4.5 の解決順）。
+    /// Deck を引数に取る tool の対象 Deck を決める（008 の解決順）。
     ///
     /// 1. 呼び出しが明示した `deck_id`（固定接続では列挙外なら Unauthorized）
     /// 2. 省略時、1 Deck だけに固定された接続ならその Deck
@@ -143,7 +143,7 @@ impl DeckScope {
 
     /// この接続が扱える Deck の一覧（`list_decks`）。固定接続では列挙した Deck
     /// のみ（列挙順）。Deck 単位の除外は列挙だけで、private はカラム単位
-    /// （008 §4.5）。列挙に残った削除済み Deck の id は飛ばす ―― 1 つの古い id
+    /// （008）。列挙に残った削除済み Deck の id は飛ばす ―― 1 つの古い id
     /// のせいで残りの Deck が見えなくならないように。
     pub fn list_decks(&self, conn: &Connection) -> Result<Vec<DeckSummary>> {
         let active = setting::get_active_deck_id(conn)?;

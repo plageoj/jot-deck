@@ -139,6 +139,8 @@ The app has four focus modes that determine keybinding behavior:
 ### Documentation Policy
 The `docs/` folder is a **snapshot of the current spec and development process — it does not retain past history (経緯)**. When something changes, edit the docs in place so each one reads as the current truth. Do not accumulate historical context: no "previously X, now Y" notes, no rejected-alternative narratives, no change logs, and no records of what was edited in other docs. Git history is where the past lives.
 
+Source comments may cite a doc by number or file name (`008`, `docs/008-mcp-server.md`), but never by section number (`008 §4.5`), so the docs can be restructured freely. State the reason or constraint in the comment itself; the doc reference is only background. Docs may cite each other's sections.
+
 ### Before Implementing Features
 Read the `docs/` folder first to understand the specification:
 - `docs/000-spec.md` - Core concepts, terminology, UI/UX design

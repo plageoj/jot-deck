@@ -58,10 +58,10 @@ pub struct Column {
     pub name: String,
     pub position: i32,
     /// このカラムに何を入れるかの 1 行説明（分類軸）。外部エージェントの
-    /// 振り分け精度に効く（008-mcp-server.md §4.6）
+    /// 振り分け精度に効く（008-mcp-server.md）
     pub description: Option<String>,
     /// 非公開フラグ。true のカラムは外部の書き込み口・MCP から一切読み書き
-    /// できない（008-mcp-server.md §4.5）
+    /// できない（008-mcp-server.md）
     pub private: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -81,10 +81,10 @@ pub struct Card {
     pub deleted_at: Option<DateTime<Utc>>,
     /// Column 削除による連動削除かどうか
     pub deleted_with_column: bool,
-    /// 現在この Card を占有している編集主体（002 §5.2）。`None`＝未占有／
+    /// 現在この Card を占有している編集主体（002）。`None`＝未占有／
     /// `"user"`＝手編集中／書き込み元識別子（AI 書き込み接続の ID 等）＝AI 編集中。
     pub locked_by: Option<String>,
-    /// 占有ロックの取得時刻。ここから一定時間（リース）で失効する（002 §5.2）。
+    /// 占有ロックの取得時刻。ここから一定時間（リース）で失効する（002）。
     pub locked_at: Option<DateTime<Utc>>,
 }
 

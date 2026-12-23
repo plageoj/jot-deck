@@ -1,4 +1,4 @@
-//! Method → core mapping for the Reporter committed channel (007 §6.1).
+//! Method → core mapping for the Reporter committed channel (007).
 //!
 //! `dispatch` takes a borrowed `Connection` (not an owned one like the MCP
 //! bridge) because the host owns the shared GUI connection and lends it per
@@ -25,7 +25,7 @@ pub enum Committed {
     /// Columns changed structurally (ensure/update/move) — reload the column set.
     Structure,
     /// A stream opened on a card — the frontend shows it as AI-generating and
-    /// blocks editing (007 §7).
+    /// blocks editing (007).
     StreamBegin {
         card_id: String,
         column_id: String,
@@ -75,10 +75,10 @@ impl DispatchOutcome {
 
 /// Route one Reporter method to the shared access layer under `scope`.
 ///
-/// Covers 007 §6.1's committed channel: `card.append`, `card.patch`
+/// Covers 007's committed channel: `card.append`, `card.patch`
 /// (alias `card.commit`), `card.move`, `card.delete`, `card.read`, the `deck.*`
 /// queries, `column.ensure`/`update`/`move`, and the stream's `begin`/`end`.
-/// Each maps onto the same `access` operation as its MCP tool (008 §4.1).
+/// Each maps onto the same `access` operation as its MCP tool (008).
 pub fn dispatch(
     conn: &Connection,
     scope: &ReporterScope,
@@ -104,7 +104,7 @@ pub fn dispatch(
         "column.update" => write(access::update_column),
         "column.move" => write(access::move_column),
 
-        // ---- stream lifecycle (007 §6.2). delta is ephemeral and handled by
+        // ---- stream lifecycle (007). delta is ephemeral and handled by
         // peek_ephemeral before it reaches dispatch, so only begin/end land here.
         // The Reporter's id is the occupancy-lock holder. ----
         "card.stream.begin" => DispatchOutcome::wrote(access::begin_card_stream(
