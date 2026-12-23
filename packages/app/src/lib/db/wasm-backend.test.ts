@@ -119,6 +119,20 @@ describe("WasmBackend GUI card edit surface", () => {
     }
   });
 
+  it("rejects an unowned CAS update of a soft-deleted card", async () => {
+    const backend = new WasmBackend();
+    const deck = await backend.createDeck({ name: "Test deck" });
+    const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
+    const card = await backend.createCard({ column_id: column.id, content: "before" });
+    await backend.deleteCard(card.id);
+    const deleted = await backend.getCard(card.id);
+
+    await expect(
+      backend.updateCardContentCas(card.id, "after", deleted.updated_at),
+    ).rejects.toThrow("Cannot update deleted card");
+    expect((await backend.getCard(card.id)).content).toBe("before");
+  });
+
   it("does not let a non-owner save or release another editor's lease", async () => {
     const backend = new WasmBackend();
     const deck = await backend.createDeck({ name: "Test deck" });

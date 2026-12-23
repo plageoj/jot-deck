@@ -580,7 +580,7 @@ export class WasmBackend implements DatabaseBackend {
       // Mirrors the Rust core: a live occupancy lock (stream or hand edit) blocks the write.
       db.run(
         `UPDATE cards SET content = ?, updated_at = ?
-         WHERE id = ? AND updated_at = ?
+         WHERE id = ? AND updated_at = ? AND deleted_at IS NULL
            AND (locked_by IS NULL OR locked_at IS NULL OR locked_at < ?)`,
         [content, now, id, expectedUpdatedAt, cutoff],
       );
@@ -594,6 +594,7 @@ export class WasmBackend implements DatabaseBackend {
 
     const card = await this.getCard(id);
     if (applied) return card;
+    if (card.deleted_at) throw new Error("Cannot update deleted card");
     // Like the core, report the lock first: re-reading does not help while it is held.
     if (card.locked_by && card.locked_at && card.locked_at >= cutoff) {
       throw new Error(`Card is locked by ${card.locked_by}`);
