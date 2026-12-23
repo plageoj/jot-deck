@@ -202,7 +202,9 @@ Read/Edit が発生し得るため、純 notification ではなく**双方向 JS
 
 ライフサイクルは短命・周期的： `begin(ack) → delta… → end(commit) →（次の）begin`。境界の 2 メソッドだけが確定応答を持ち、間の `delta` は揮発する。`begin` / `end` は `edit` capability で許可される。
 
-`end` はロック保持を条件に書き込み、`updated_at` の CAS は取らない。ストリーム中のカードへの `card.patch`（と MCP の `patch_card`）・`card.delete` は占有ロックで `Conflict` になる（`002` §5.1）ため、`end` が他者の確定を上書きすることはない。
+`end` はロック保持を条件に書き込み、`updated_at` の CAS は取らない。ストリーム中のカードへの `card.patch`（と MCP の `patch_card`）・`card.delete` は占有ロックで `Conflict` になる（`002` §5.1）ため、リースが途切れない限り `end` が他者の確定を上書きすることはない。
+
+リース（120 秒）が失効すると、その間に他者の patch が通り得る。同じ Reporter が `card.stream.begin` で取り直せば `end` は再び通り、CAS を取らないので、失効前から持っている本文をそのまま送ると他者の確定を上書きする。`begin` の応答では延長と失効後の取り直しを区別できないため、**前回の `begin` から 120 秒を過ぎて取り直した場合、Reporter は `card.read` でカードを読み直し、変更を取り込んだ本文で `end` する**。
 
 ---
 

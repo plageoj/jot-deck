@@ -254,7 +254,7 @@ flowchart LR
 
 **4. tool description と error をティーチング面に使う**
 - 各 tool の description に制約と最小の呼び出し例（「まず `list_columns` で ID を得てから書く」）。capability を deny した書き込み tool は `tools/list` に出さない。
-- **error を誘導に使う**：tool の失敗は JSON-RPC エラーではなく `isError: true` の結果として返し、モデルが読んで自己修正できるようにする。長さ超過は「最大 N 文字、複数カードに分割せよ」、カラム説明の超過・改行は「最大 140 文字、短い 1 行にせよ」、`deck_id` 省略は「`list_decks` で選んで渡せ」、`patch_card` の競合は「再読込して再試行せよ」、占有中のカードへの `patch_card` / `delete_card` は「ロック解放後に再試行せよ」と返す。エージェントは error で正しい振る舞いに収束する。
+- **error を誘導に使う**：tool の失敗は JSON-RPC エラーではなく `isError: true` の結果として返し、モデルが読んで自己修正できるようにする。長さ超過は「最大 N 文字、複数カードに分割せよ」、カラム説明の超過・改行は「最大 140 文字、短い 1 行にせよ」、`deck_id` 省略は「`list_decks` で選んで渡せ」、`patch_card` の競合は「再読込して再試行せよ」、占有中のカードへの `patch_card` / `delete_card` は「ロックの解放またはリース失効後に再読込して再試行せよ」と返す。エージェントは error で正しい振る舞いに収束する。
 
 ---
 

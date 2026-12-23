@@ -235,8 +235,9 @@ pub fn has_live_lock(card: &Card, now: DateTime<Utc>) -> bool {
 /// 有効な占有ロックで書き込みを拒否したときの `Conflict` メッセージ。
 pub fn locked_conflict_message(card: &Card) -> String {
     format!(
-        "Card is locked by {} (being edited or streamed); retry after it is released",
-        card.locked_by.as_deref().unwrap_or("another editor")
+        "Card is locked by {} (being edited or streamed); re-read and retry after the lock is released or its {}-second lease expires",
+        card.locked_by.as_deref().unwrap_or("another editor"),
+        LOCK_LEASE_SECONDS
     )
 }
 
@@ -483,7 +484,7 @@ pub fn commit_stream_and_release(
         |card| {
             match card.locked_by.as_deref() {
             Some(h) if h == holder => format!(
-                "Stream lock for card {} held by {} has expired (lease elapsed); re-acquire before committing",
+                "Stream lock for card {} held by {} has expired (lease elapsed); re-acquire, then re-read and reconcile the card before committing",
                 id, holder
             ),
             other => format!(
