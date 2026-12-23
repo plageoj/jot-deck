@@ -17,7 +17,7 @@
     editEntry?: EditEntry;
     filteredCardIds?: Set<string> | null;
     activeTag?: string | null;
-    /** card_id → in-progress streamed text (007 §6.2). */
+    /** card_id → in-progress streamed text (007). */
     streamingText?: Record<string, string>;
     /** Numbered link hints shown on one card while picking a link to open. */
     linkHints?: LinkHints | null;

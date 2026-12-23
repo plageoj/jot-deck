@@ -14,7 +14,7 @@ mod reporter;
 pub mod startup_trace;
 
 /// Tauri event emitted when another process (CLI / MCP bridge) commits to the
-/// shared DB, so the GUI can re-read the visible cards (008-mcp-server.md §3).
+/// shared DB, so the GUI can re-read the visible cards (008-mcp-server.md).
 const EXTERNAL_DB_CHANGE_EVENT: &str = "external-db-change";
 
 /// アプリケーションの状態
@@ -424,7 +424,7 @@ fn set_settings(state: State<AppState>, key: String, value: String) -> CommandRe
 /// productName から導き（`jot-deck` / `jot-deck-preview`）、両チャネルを同じ
 /// ホストに登録しても衝突させない。`JOT_DECK_DECK_ID`
 /// は含めない全 Deck 対象の最小構成とし、対象 Deck を限定したいユーザは「Deck id」を
-/// カンマ区切りで足す（008-mcp-server.md §4.5）。
+/// カンマ区切りで足す（008-mcp-server.md）。
 #[tauri::command]
 fn generate_mcp_config(app: tauri::AppHandle, state: State<AppState>) -> CommandResult<String> {
     let bridge_path = mcp_sidecar_path(app.config()).ok_or_else(|| CommandError {
@@ -494,7 +494,7 @@ fn get_tag_suggestions(
 ///
 /// `PRAGMA data_version` is a near-free check: its value only changes when a
 /// *different* connection commits — the GUI's own writes never bump it, so this
-/// never fires on our own edits (008-mcp-server.md §3). We poll ~1s (MCP/CLI
+/// never fires on our own edits (008-mcp-server.md). We poll ~1s (MCP/CLI
 /// writes tolerate ~1s latency, so file-watch/notify is unnecessary) and emit an
 /// event only when the value moves. The frontend debounces and reloads.
 fn spawn_external_change_watcher(handle: tauri::AppHandle) {
@@ -524,7 +524,7 @@ fn spawn_external_change_watcher(handle: tauri::AppHandle) {
     });
 }
 
-/// 30 日を過ぎた論理削除データと変更履歴を物理削除する（002 §3 / 008 §5.1）。
+/// 30 日を過ぎた論理削除データと変更履歴を物理削除する（002 / 008）。
 /// 起動直後のボード読み込みと DB ロックを取り合わないよう、少し待ってから
 /// 別スレッドで実行する。失敗しても起動は止めない（次回起動で再試行）。
 fn spawn_deferred_cleanup(handle: tauri::AppHandle) {

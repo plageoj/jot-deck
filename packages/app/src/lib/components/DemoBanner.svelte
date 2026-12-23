@@ -3,7 +3,7 @@
 </script>
 
 <!-- No close button and no key handling: the banner is the only reminder
-     that nothing is saved, so it stays put (docs/009-web-demo.md §4.1). -->
+     that nothing is saved, so it stays put (docs/009-web-demo.md). -->
 <div class="demo-banner" role="note">
   <span>Web demo — nothing is saved.</span>
   <a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noopener"

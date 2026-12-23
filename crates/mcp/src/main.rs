@@ -7,17 +7,17 @@
 //! - `JOT_DECK_DECK_ID`  — optional comma list of Deck ULIDs the connection is
 //!   limited to (copy each from the GUI's "Deck id"); with exactly one, calls may
 //!   omit `deck_id`. Unset, every local Deck is reachable and each call names its
-//!   Deck via a `deck_id` argument (008 §4.5).
+//!   Deck via a `deck_id` argument (008).
 //! - `JOT_DECK_DB_PATH`  — optional override of the `jot-deck.db` path. Unset,
 //!   the bridge uses the Production app data dir (`com.jot-deck.app`). The GUI's
 //!   generated config always sets it, so other channels (Preview) reach their
 //!   own DB.
 //! - `JOT_DECK_DENY`     — optional comma list of write capabilities to disable
-//!   (`append`, `edit`, `delete`, `structure`); all are enabled by default (008 §5).
+//!   (`append`, `edit`, `delete`, `structure`); all are enabled by default (008).
 //! - `JOT_DECK_MAX_WRITES_PER_MIN` — optional per-connection write rate cap.
 //! - `JOT_DECK_WRITE_COLUMNS` — optional comma list of column ULIDs the connection
 //!   may write to (write allowlist). Unset = every visible column is writable;
-//!   setting it also disables `ensure_column` creation (008 §4.5). Reads are not
+//!   setting it also disables `ensure_column` creation (008). Reads are not
 //!   restricted.
 //!
 //! Speaks JSON-RPC 2.0 over stdio, one JSON message per line (the newline-
@@ -32,7 +32,7 @@ use jot_deck_mcp::{resolve_db_path, Bridge, BridgeConfig};
 
 fn main() -> ExitCode {
     // JOT_DECK_DB_PATH if set (the GUI's snippet always sets it), else the
-    // Production app data dir (008-mcp-server.md §4.5).
+    // Production app data dir (008-mcp-server.md).
     let db_path = match resolve_db_path() {
         Some(p) => p,
         None => {

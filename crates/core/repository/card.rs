@@ -7,7 +7,7 @@ use crate::error::{JotDeckError, Result};
 use crate::models::{Card, NewCard};
 use crate::repository::tag;
 
-/// 占有ロックのリース時間（002 §5.2）。取得からこの秒数を過ぎたロックは失効し、
+/// 占有ロックのリース時間（002）。取得からこの秒数を過ぎたロックは失効し、
 /// 他者が奪取できる。編集の放棄や書き込み側クラッシュで Card が永久ロックになるのを
 /// 防ぐ backstop。手編集側は編集継続中にロックを取り直してリースを延長する。
 pub const LOCK_LEASE_SECONDS: i64 = 120;
@@ -206,7 +206,7 @@ pub fn update_content(conn: &Connection, id: &str, content: &str) -> Result<Card
     })
 }
 
-/// 条件付き UPDATE が 0 行だったときの失敗理由を判定して返す（002 §5 の書き込み系で共有）。
+/// 条件付き UPDATE が 0 行だったときの失敗理由を判定して返す（002 の書き込み系で共有）。
 /// カードが存在しなければ `get_by_id` の `NotFound` を伝播し、削除済みなら
 /// `InvalidOperation(deleted_msg)`、それ以外は再読込したカードから作った
 /// `Conflict(conflict(card))` を返す。
@@ -225,7 +225,7 @@ fn classify_write_failure(
     }
 }
 
-/// `card` が `now` 時点で有効な占有ロック（リース内の `locked_by`）を持つか（002 §5.2）。
+/// `card` が `now` 時点で有効な占有ロック（リース内の `locked_by`）を持つか（002）。
 /// SQL 側の `locked_by IS NULL OR locked_at IS NULL OR locked_at < cutoff`（＝未占有）の否定。
 pub fn has_live_lock(card: &Card, now: DateTime<Utc>) -> bool {
     let cutoff = now - chrono::Duration::seconds(LOCK_LEASE_SECONDS);
@@ -241,12 +241,12 @@ pub fn locked_conflict_message(card: &Card) -> String {
     )
 }
 
-/// 楽観ロック（compare-and-swap）付きで content を更新する（002 §5.3）。
+/// 楽観ロック（compare-and-swap）付きで content を更新する（002）。
 ///
 /// `expected_updated_at` が現在の `updated_at` と一致し、**かつ誰も有効な占有ロックを
 /// 持っていない**ときだけ適用し、`updated_at` を進める。占有ロックを取らない確定書き込み
 /// （MCP `patch_card` / Reporter `card.patch`）の経路で、ストリーム中・手編集中のカードを
-/// 上書きしない（占有者の確定で黙って上書きされるのを防ぐ, 002 §5.1）。読んだ後に他者が
+/// 上書きしない（占有者の確定で黙って上書きされるのを防ぐ, 002）。読んだ後に他者が
 /// 更新済みなら CAS 不一致の、占有中ならロック競合の `Conflict` を返す ―― 呼び出し側は
 /// 再読込（またはロック解放を待って）再試行する。判定と更新は 1 本の条件付き UPDATE で
 /// 行うため、複数プロセスが同一ファイルを開いていても取り違えない（TOCTOU なし）。
@@ -406,7 +406,7 @@ fn classify_owned_write_failure(
     })
 }
 
-/// 占有ロックを取得する（002 §5.2）。
+/// 占有ロックを取得する（002）。
 ///
 /// 未占有・リース失効・同一所有者による取り直しのいずれかなら成功し、`locked_by` を
 /// `locked_by_id` に、`locked_at` を現在時刻に更新する（同一所有者の取り直しはリースの
@@ -441,7 +441,7 @@ pub fn acquire_lock(conn: &Connection, id: &str, locked_by_id: &str) -> Result<C
     ))
 }
 
-/// ストリーム終了時の確定書き込み（`card.stream.end`, 007 §6.2 / 002 §5.2）。
+/// ストリーム終了時の確定書き込み（`card.stream.end`, 007 / 002）。
 ///
 /// **`holder` が有効なリースでロックを保持している間だけ** content を書き、同じ条件付き
 /// UPDATE でロックも解放する。判定（誰が有効に持っているか）と書き込み・解放を分けると、
@@ -498,7 +498,7 @@ pub fn commit_stream_and_release(
     ))
 }
 
-/// 占有ロックを解放する（002 §5.2）。`locked_by_id` が現在の所有者と一致するときだけ
+/// 占有ロックを解放する（002）。`locked_by_id` が現在の所有者と一致するときだけ
 /// `locked_by`/`locked_at` をクリアする。所有者でなければ何もしない（既に失効・他者が
 /// 奪取済みのケースを冪等に扱う）。
 pub fn release_lock(conn: &Connection, id: &str, locked_by_id: &str) -> Result<Card> {

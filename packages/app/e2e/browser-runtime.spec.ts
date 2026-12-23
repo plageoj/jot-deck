@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { waitForAppLoad } from "./e2e-helpers";
 
-// Browser-only handling of desktop features (docs/009-web-demo.md §4–§6). These
+// Browser-only handling of desktop features (docs/009-web-demo.md). These
 // apply to every browser run, not just the demo build. Each test only checks
 // that the real isTauri() detection takes the browser branch; the branch
 // contents are covered by the component tests.

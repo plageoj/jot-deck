@@ -3,9 +3,15 @@
  *
  * Uses sql.js for in-browser SQLite support.
  * This enables e2e testing and future web version.
+ *
+ * The rules here (positions, soft deletion, tags, locks) are a separate
+ * implementation of the Rust core: when the core changes, change this too.
+ * Tables only external writes use (idempotency_keys, change_history) are absent.
  */
 
 import initSqlJs, { type Database, type SqlValue } from "sql.js";
+// Bundled from the same package, never a CDN: a binary whose version differs from
+// the JS glue fails to initialize with a LinkError.
 import sqlWasmUrl from "sql.js/dist/sql-wasm-browser.wasm?url";
 import { ulid } from "ulid";
 import {

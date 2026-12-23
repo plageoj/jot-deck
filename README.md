@@ -112,7 +112,6 @@ Design documents live in [`docs/`](docs/) (written in Japanese).
 - [Keybindings](docs/001-keybindings.md)
 - [Data structure](docs/002-data-structure.md)
 - [Roadmap](docs/003-roadmap.md)
-- [E2E testing](docs/004-e2e-testing.md)
 - [Release process](docs/005-release.md)
 - [Tutorial](docs/006-tutorial.md)
 - [Reporter protocol](docs/007-reporter-protocol.md)

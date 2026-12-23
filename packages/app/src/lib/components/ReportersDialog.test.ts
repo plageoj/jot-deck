@@ -542,7 +542,7 @@ describe("ReportersDialog add/edit form", () => {
       command: "/opt/whisper",
       args: [],
       env: {},
-      // Untouched scope round-trips unchanged (007 §2.3).
+      // Untouched scope round-trips unchanged (007).
       deny: ["delete"],
       max_writes_per_min: 30,
       allowed_columns: ["col-1"],

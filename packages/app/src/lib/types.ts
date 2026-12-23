@@ -12,10 +12,10 @@ export interface Column {
   name: string;
   position: number;
   /** 1-line description of what goes in this column (classification axis).
-   * Improves external agent routing accuracy (008-mcp-server.md §4.6). */
+   * Improves external agent routing accuracy (008-mcp-server.md). */
   description: string | null;
   /** When true, this column is excluded from all external write/MCP access
-   * (008-mcp-server.md §4.5). */
+   * (008-mcp-server.md). */
   private: boolean;
   created_at: string;
   updated_at: string;
@@ -50,18 +50,18 @@ export interface Card {
   updated_at: string;
   deleted_at: string | null;
   deleted_with_column: boolean;
-  /** Editor currently occupying this card (002 §5.2): null = free,
+  /** Editor currently occupying this card (002): null = free,
    * "user" = hand edit, or a writer id (e.g. an AI connection). */
   locked_by: string | null;
-  /** When the occupancy lock was taken; it expires after a lease (002 §5.2). */
+  /** When the occupancy lock was taken; it expires after a lease (002). */
   locked_at: string | null;
 }
 
-/** A registered Reporter (007-reporter-protocol.md §2.2): an external input
+/** A registered Reporter (007-reporter-protocol.md): an external input
  * adapter the host spawns as a child process and pipes over stdio. Field names
  * are snake_case because this object is serialized straight into the Rust
  * `ReporterConfig` struct via Tauri. `deck_ids` / `deny` / `max_writes_per_min`
- * / `allowed_columns` are the per-Reporter auth scope (007 §2.3), edited in the
+ * / `allowed_columns` are the per-Reporter auth scope (007), edited in the
  * Reporters dialog and validated fail-closed by the host. */
 export interface ReporterConfig {
   /** Stable ULID assigned by the host on add; empty when creating a new one. */

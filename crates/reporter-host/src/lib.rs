@@ -2,7 +2,7 @@
 //!
 //! The Reporter host is the *inverse* of the MCP bridge (`crates/mcp`). There,
 //! Claude spawns the bridge and the bridge opens the DB directly. Here, **Jot
-//! Deck spawns the Reporter and owns the pipe** (007 §2.2), so the host is the
+//! Deck spawns the Reporter and owns the pipe** (007), so the host is the
 //! JSON-RPC *server*: it reads requests from the child's stdout and answers on
 //! the child's stdin. This crate holds the transport-agnostic core of that
 //! server — envelope parsing, method dispatch onto `jot_deck_core::access` (the
@@ -28,7 +28,7 @@ use jot_deck_core::Connection;
 use serde_json::Value;
 
 /// Peek at a raw line for an ephemeral `card.stream.delta` before it reaches the
-/// DB path. Deltas never touch SQLite (007 §4 / §8.2), so the host recognizes
+/// DB path. Deltas never touch SQLite (007), so the host recognizes
 /// them here and pushes the chunk straight to the frontend overlay — no
 /// connection lock, no dispatch. Returns `None` for any other method (which then
 /// goes through `handle_message`). A delta may carry an `id` or not; either way
@@ -484,7 +484,7 @@ mod tests {
         assert!(handled.response.is_none());
     }
 
-    // ---- stream lifecycle (007 §6.2) ----
+    // ---- stream lifecycle (007) ----
 
     #[test]
     fn stream_begin_locks_and_end_commits() {
