@@ -119,6 +119,7 @@ export class ReporterStreamController {
       cardId,
       (this.pendingDeltas[cardId] ?? "") + chunk,
     );
+    // One render per frame, not per delta: deltas can arrive far faster.
     if (this.deltaFlushHandle !== null) return;
     this.deltaFlushHandle = requestAnimationFrame(() => {
       this.deltaFlushHandle = null;
