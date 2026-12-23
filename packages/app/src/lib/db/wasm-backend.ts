@@ -27,6 +27,7 @@ import type {
   CreateDeckParams,
   CreateColumnParams,
   CreateCardParams,
+  ReplaceContentResult,
 } from "./types";
 import { columnDescriptionError } from "../columnRename";
 
@@ -530,21 +531,23 @@ export class WasmBackend implements DatabaseBackend {
     return this.getCard(id);
   }
 
-  async updateCardContent(id: string, content: string): Promise<Card> {
-    await this.init();
-    const db = this.ensureDb();
-    const now = this.now();
+  async replaceCardContent(
+    id: string,
+    expectedContent: string,
+    content: string,
+  ): Promise<ReplaceContentResult> {
+    const card = await this.getCard(id);
+    if (card.deleted_at) throw new Error("Cannot update deleted card");
+    if (this.hasLiveLock(card)) return { status: "locked", card };
+    if (card.content !== expectedContent) return { status: "changed", card };
 
-    db.run("UPDATE cards SET content = ?, updated_at = ? WHERE id = ?", [
-      content,
-      now,
-      id,
-    ]);
+    const updated = await this.updateCardContentCas(id, content, card.updated_at);
+    return { status: "applied", card: updated };
+  }
 
-    // Sync tags
-    await this.syncCardTags(id, content);
-
-    return this.getCard(id);
+  private hasLiveLock(card: Card): boolean {
+    const cutoff = new Date(Date.now() - LOCK_LEASE_MS).toISOString();
+    return !!card.locked_by && !!card.locked_at && card.locked_at >= cutoff;
   }
 
   async acquireCardLock(id: string, holder: string): Promise<Card> {
@@ -791,6 +794,12 @@ export class WasmBackend implements DatabaseBackend {
        WHERE column_id = ? AND position > ? AND deleted_at IS NULL`,
       [now, card.column_id, card.position]
     );
+  }
+
+  async deleteCardUnlessLocked(id: string): Promise<boolean> {
+    if (this.hasLiveLock(await this.getCard(id))) return false;
+    await this.deleteCard(id);
+    return true;
   }
 
   async discardEmptyCard(id: string, holder: string): Promise<void> {

@@ -424,10 +424,9 @@ pub fn delete_card(
 ) -> Result<Card> {
     let tx = write_tx(conn)?;
     let target = writable_card(&tx, deck_id, card_id, scope)?;
-    if card::has_live_lock(&target, Utc::now()) {
+    if !card::soft_delete_unless_locked(&tx, card_id)? {
         return Err(JotDeckError::Conflict(card::locked_conflict_message(&target)));
     }
-    card::soft_delete(&tx, card_id)?;
     record_change(
         &tx,
         deck_id,

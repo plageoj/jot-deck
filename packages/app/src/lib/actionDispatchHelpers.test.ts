@@ -99,7 +99,7 @@ describe("executeGlobalAction", () => {
 
       expect(await executeGlobalAction(action, data, focus)).toBe(true);
 
-      expect(data.error).toBe(`Failed to ${action}: Error: db gone`);
+      expect(data.error).toBe(`Failed to ${action}: db gone`);
       expect(clamp).toHaveBeenCalledOnce();
     },
   );

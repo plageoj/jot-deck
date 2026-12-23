@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
+use serde::Serialize;
 use ulid::Ulid;
 
 use crate::cleanup::retention_threshold;
@@ -291,6 +292,51 @@ pub fn update_content_cas(
             }
         },
     ))
+}
+
+/// `replace_content` の結果。拒否は呼び出し側が理由ごとに扱いを変える通常の結果なので、
+/// エラーではなく値で返す。`card` はどの場合も DB 上の現在のカード。
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ReplaceOutcome {
+    Applied { card: Card },
+    /// 誰かが有効な占有ロックを持っている。解放後に再試行すれば通り得る。
+    Locked { card: Card },
+    /// 本文が `expected_content` と違う。
+    Changed { card: Card },
+}
+
+/// 本文が `expected_content` のままで、**かつ誰も有効な占有ロックを持っていない**ときだけ
+/// content を置き換える（GUI の undo / redo, 002）。
+///
+/// `updated_at` は移動・score 変更・隣のカードの並べ替えでも進む。undo が守るべきなのは
+/// 本文だけなので、`update_content_cas` と違って本文そのものを比較する。判定と更新は
+/// `BEGIN IMMEDIATE` の中で行うため、その間に他プロセスの書き込みは入らない。
+pub fn replace_content(
+    conn: &Connection,
+    id: &str,
+    expected_content: &str,
+    content: &str,
+) -> Result<ReplaceOutcome> {
+    let tx = crate::db::write_tx(conn)?;
+    let card = get_by_id(&tx, id)?;
+    let now = Utc::now();
+
+    if card.deleted_at.is_some() {
+        return Err(JotDeckError::InvalidOperation(
+            "Cannot update deleted card".to_string(),
+        ));
+    }
+    if has_live_lock(&card, now) {
+        return Ok(ReplaceOutcome::Locked { card });
+    }
+    if card.content != expected_content {
+        return Ok(ReplaceOutcome::Changed { card });
+    }
+
+    let card = update_content(&tx, id, content)?;
+    tx.commit()?;
+    Ok(ReplaceOutcome::Applied { card })
 }
 
 /// Update a card while retaining an active lock held by `holder`.
@@ -653,6 +699,18 @@ pub fn soft_delete(conn: &Connection, id: &str) -> Result<()> {
     tx.commit()?;
 
     Ok(())
+}
+
+/// 誰も有効な占有ロックを持っていないときだけ Card を論理削除する（002）。
+/// 占有中なら何もせず `false` を返す。削除すると占有者の確定が失敗し、書きかけが失われるため。
+pub fn soft_delete_unless_locked(conn: &Connection, id: &str) -> Result<bool> {
+    let tx = crate::db::write_tx(conn)?;
+    if has_live_lock(&get_by_id(&tx, id)?, Utc::now()) {
+        return Ok(false);
+    }
+    soft_delete(&tx, id)?;
+    tx.commit()?;
+    Ok(true)
 }
 
 /// 作成直後に空のまま編集を抜けた Card を物理削除する（ゴミ箱を経由しない）。
@@ -1290,6 +1348,65 @@ mod tests {
 
         let err = update_content_cas(&conn, &card.id, "x", card.updated_at).unwrap_err();
         assert!(matches!(err, JotDeckError::InvalidOperation(_)));
+    }
+
+    #[test]
+    fn test_replace_content_ignores_changes_other_than_content() {
+        let (conn, _, column_id) = setup();
+        let card = new_card(&conn, &column_id);
+        new_card(&conn, &column_id);
+        move_to_position(&conn, &card.id, 1).unwrap();
+        update_score(&conn, &card.id, 1).unwrap();
+
+        let outcome = replace_content(&conn, &card.id, "hello", "restored #tag").unwrap();
+        assert!(matches!(outcome, ReplaceOutcome::Applied { .. }));
+        let stored = get_by_id(&conn, &card.id).unwrap();
+        assert_eq!(stored.content, "restored #tag");
+        assert_eq!((stored.position, stored.score), (1, 1));
+        assert_eq!(tag::get_tags_by_card(&conn, &card.id).unwrap()[0].name, "tag");
+    }
+
+    #[test]
+    fn test_replace_content_keeps_content_changed_by_others() {
+        let (conn, _, column_id) = setup();
+        let card = new_card(&conn, &column_id);
+        update_content_cas(&conn, &card.id, "patched", card.updated_at).unwrap();
+
+        match replace_content(&conn, &card.id, "hello", "restored").unwrap() {
+            ReplaceOutcome::Changed { card } => assert_eq!(card.content, "patched"),
+            other => panic!("expected Changed, got {other:?}"),
+        }
+        assert_eq!(get_by_id(&conn, &card.id).unwrap().content, "patched");
+    }
+
+    #[test]
+    fn test_locked_card_rejects_replace_and_delete_until_released() {
+        let (conn, _, column_id) = setup();
+        let card = new_card(&conn, &column_id);
+        acquire_lock(&conn, &card.id, "reporter:a").unwrap();
+
+        let outcome = replace_content(&conn, &card.id, "hello", "restored").unwrap();
+        assert!(matches!(outcome, ReplaceOutcome::Locked { .. }));
+        assert!(!soft_delete_unless_locked(&conn, &card.id).unwrap());
+        let stored = get_by_id(&conn, &card.id).unwrap();
+        assert_eq!(stored.content, "hello");
+        assert!(stored.deleted_at.is_none());
+
+        release_lock(&conn, &card.id, "reporter:a").unwrap();
+        let outcome = replace_content(&conn, &card.id, "hello", "restored").unwrap();
+        assert!(matches!(outcome, ReplaceOutcome::Applied { .. }));
+        assert!(soft_delete_unless_locked(&conn, &card.id).unwrap());
+        assert!(replace_content(&conn, &card.id, "restored", "x").is_err());
+    }
+
+    #[test]
+    fn test_replace_outcome_wire_format() {
+        // GUI の `ReplaceContentResult`（db/types.ts）と対応する。
+        let (conn, _, column_id) = setup();
+        let card = new_card(&conn, &column_id);
+        let json = serde_json::to_value(ReplaceOutcome::Changed { card }).unwrap();
+        assert_eq!(json["status"], "changed");
+        assert_eq!(json["card"]["content"], "hello");
     }
 
     #[test]

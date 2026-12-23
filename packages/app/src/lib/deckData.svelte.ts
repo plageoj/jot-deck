@@ -9,7 +9,7 @@ import {
 } from "#lib/types.ts";
 import { getDatabase, type DatabaseBackend } from "#lib/db/index.ts";
 import { FocusManager } from "./focusManager.svelte";
-import { UndoStack } from "./undoStack";
+import { StaleUndoError, UndoStack } from "./undoStack";
 import { ReporterStreamController } from "./reporterStream";
 import { ExternalChangeEvents } from "./externalChangeEvents";
 import { CardEditSessions, type EditSession } from "./cardEditSessions";
@@ -23,6 +23,9 @@ const LAST_DECK_KEY = "jot-deck:last-deck-id";
  * Value: the deck ULID as JSON. Keep in sync with `setting::ACTIVE_DECK_KEY`
  * in crates/core. */
 export const ACTIVE_DECK_SETTING_KEY = "active_deck_id";
+
+const CARD_OCCUPIED_MESSAGE =
+  "The card is being edited or streamed. Try again when that is finished.";
 
 /** Everything the board shows for one deck, loaded off-state and committed at once. */
 interface DeckSnapshot {
@@ -646,24 +649,22 @@ export class DeckData {
     return card;
   }
 
-  /** Raw mutation, no error swallowing and no recording — used by the undo/redo
-   * effects of a GUI edit, so a failure rejects instead of leaving the history
-   * stack advanced past an operation that never actually happened. */
-  private async saveCardImpl(cardId: string, content: string): Promise<void> {
-    const updatedCard = await this.db.updateCardContent(cardId, content);
-    for (const columnId of Object.keys(this.cardsByColumn)) {
-      const cards = this.cardsByColumn[columnId];
-      const index = cards.findIndex((c) => c.id === cardId);
-      if (index !== -1) {
-        this.cardsByColumn[columnId] = [
-          ...cards.slice(0, index),
-          updatedCard,
-          ...cards.slice(index + 1),
-        ];
-        break;
-      }
-    }
+  /** Undo/redo effect of a GUI edit: swaps `from` for `to`, and rejects rather
+   * than overwrite a card that is occupied or was changed by someone else. */
+  private async revertCardContent(
+    cardId: string,
+    from: string,
+    to: string,
+  ): Promise<void> {
+    const { status, card } = await this.db.replaceCardContent(cardId, from, to);
+    if (status === "locked") throw new Error(CARD_OCCUPIED_MESSAGE);
+    this.replaceCard(card);
     await this.refreshDeckTags();
+    if (status === "changed") {
+      throw new StaleUndoError(
+        "The card was changed by someone else after this edit. Its current content was kept and this step was removed from the history.",
+      );
+    }
   }
 
   /** Acquire the repository lock before mounting the GUI editor. */
@@ -716,8 +717,8 @@ export class DeckData {
       } else if (record && previousContent !== null && previousContent !== content) {
         this.history.push(
           {
-            undo: () => this.saveCardImpl(session.cardId, previousContent),
-            redo: () => this.saveCardImpl(session.cardId, content),
+            undo: () => this.revertCardContent(session.cardId, content, previousContent),
+            redo: () => this.revertCardContent(session.cardId, previousContent, content),
           },
           generation,
         );
@@ -822,7 +823,7 @@ export class DeckData {
   private recordCardCreate(id: string, generation: number): void {
     this.history.push(
       {
-        undo: () => this.deleteCardImpl(id),
+        undo: () => this.deleteUnoccupiedCard(id),
         redo: () => this.restoreDeleted("card", id),
       },
       generation,
@@ -833,7 +834,7 @@ export class DeckData {
     this.history.push(
       {
         undo: () => this.restoreDeleted("card", id),
-        redo: () => this.deleteCardImpl(id),
+        redo: () => this.deleteUnoccupiedCard(id),
       },
       generation,
     );
@@ -858,6 +859,15 @@ export class DeckData {
 
   private async deleteCardImpl(cardId: string): Promise<void> {
     await this.db.deleteCard(cardId);
+    await this.refreshDeck();
+  }
+
+  /** Undo/redo effect that deletes a card: rejects while it is being edited or
+   * streamed, since deleting it would lose the unfinished text. */
+  private async deleteUnoccupiedCard(cardId: string): Promise<void> {
+    if (!(await this.db.deleteCardUnlessLocked(cardId))) {
+      throw new Error(CARD_OCCUPIED_MESSAGE);
+    }
     await this.refreshDeck();
   }
 

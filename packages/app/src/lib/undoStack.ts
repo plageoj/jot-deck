@@ -4,6 +4,11 @@ export interface UndoEntry {
   redo: () => Promise<void>;
 }
 
+/** Thrown by an effect that can never succeed again, because what it would
+ * revert has since been changed by someone else. The entry is dropped instead of
+ * being kept for a retry, so it does not block the older entries behind it. */
+export class StaleUndoError extends Error {}
+
 /**
  * In-memory command-pattern undo/redo stack (001-keybindings.md).
  * Session-scoped only — never persisted, and the caller clears it on deck
@@ -58,7 +63,9 @@ export class UndoStack {
       if (this.generation === generation) this.future.push(entry);
       return true;
     } catch (e) {
-      if (this.generation === generation) this.past.push(entry);
+      if (this.generation === generation && !(e instanceof StaleUndoError)) {
+        this.past.push(entry);
+      }
       throw e;
     } finally {
       this.busy = false;
@@ -76,7 +83,9 @@ export class UndoStack {
       if (this.generation === generation) this.past.push(entry);
       return true;
     } catch (e) {
-      if (this.generation === generation) this.future.push(entry);
+      if (this.generation === generation && !(e instanceof StaleUndoError)) {
+        this.future.push(entry);
+      }
       throw e;
     } finally {
       this.busy = false;

@@ -129,6 +129,10 @@ export const mockBackend: Partial<DatabaseBackend> = {
     }
     return Promise.resolve();
   },
+  deleteCardUnlessLocked: async (id) => {
+    await mockBackend.deleteCard!(id);
+    return true;
+  },
   moveCard: (id, position) => {
     boardState.moveCardCalls.push({ id, position });
     return Promise.resolve(makeCard(id, "", { position }));
