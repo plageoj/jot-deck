@@ -202,7 +202,7 @@ Read/Edit が発生し得るため、純 notification ではなく**双方向 JS
 
 ライフサイクルは短命・周期的： `begin(ack) → delta… → end(commit) →（次の）begin`。境界の 2 メソッドだけが確定応答を持ち、間の `delta` は揮発する。`begin` / `end` は `edit` capability で許可される。
 
-`end` はロック保持を条件に書き込み、`updated_at` の CAS は取らない。一方 `card.patch`（と MCP の `patch_card`）は CAS だけを見て占有ロックを確認しないため、ストリーム中の同一カードへの patch は成功し、その後の `end` がそれを上書きする。上書き前の本文は変更履歴（`008` §5.1）に残る。
+`end` はロック保持を条件に書き込み、`updated_at` の CAS は取らない。ストリーム中のカードへの `card.patch`（と MCP の `patch_card`）・`card.delete` は占有ロックで `Conflict` になる（`002` §5.1）ため、`end` が他者の確定を上書きすることはない。
 
 ---
 

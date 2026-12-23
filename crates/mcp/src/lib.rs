@@ -87,7 +87,8 @@ the columns (each has a purpose) and what this connection may do, then `search_c
 `append_card` adds a card to a column's end — for long input, append several short cards \
 rather than growing one. `patch_card` edits a card's content and requires \
 `expected_updated_at` (the `updated_at` you last read) so concurrent edits don't clobber \
-each other; on a conflict, re-read and retry. `move_card` reorders or moves a card by naming \
+each other; on a conflict, re-read and retry. A card being edited or streamed by someone \
+else is locked: `patch_card` and `delete_card` on it conflict until the lock is released. `move_card` reorders or moves a card by naming \
 an anchor card (before/after), not a raw position. `delete_card` soft-deletes (recoverable). \
 To organize columns, `ensure_column` gets-or-creates a column by name (idempotent — prefer it \
 over guessing an id), `update_column` renames or re-describes one, and `move_column` reorders \
@@ -555,7 +556,7 @@ fn append_card_def() -> Value {
 fn patch_card_def() -> Value {
     json!({
         "name": "patch_card",
-        "description": "Replace a card's content. Requires expected_updated_at (the updated_at you last read via read_card/search_cards) — the write applies only if the card is unchanged since, otherwise it conflicts and you should re-read and retry. Tags are re-extracted.",
+        "description": "Replace a card's content. Requires expected_updated_at (the updated_at you last read via read_card/search_cards) — the write applies only if the card is unchanged since, otherwise it conflicts and you should re-read and retry. A card locked by someone else (being edited or streamed) also conflicts; retry after it is released. Tags are re-extracted.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -590,7 +591,7 @@ fn move_card_def() -> Value {
 fn delete_card_def() -> Value {
     json!({
         "name": "delete_card",
-        "description": "Soft-delete a card (recoverable from the user's trash; physically removed only after 30 days). Use when a card is wrong or obsolete.",
+        "description": "Soft-delete a card (recoverable from the user's trash; physically removed only after 30 days). Use when a card is wrong or obsolete. Conflicts while the card is locked by someone else (being edited or streamed).",
         "inputSchema": {
             "type": "object",
             "properties": {

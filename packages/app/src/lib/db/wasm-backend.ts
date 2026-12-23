@@ -577,11 +577,18 @@ export class WasmBackend implements DatabaseBackend {
       throw new Error("Card was modified since it was read");
     }
     const now = this.now();
+    const cutoff = new Date(Date.now() - LOCK_LEASE_MS).toISOString();
+    if (card.locked_by && card.locked_at && card.locked_at >= cutoff) {
+      throw new Error(`Card is locked by ${card.locked_by}`);
+    }
     db.run("BEGIN");
     try {
+      // Mirrors the Rust core: a live occupancy lock (stream or hand edit) blocks the write.
       db.run(
-        "UPDATE cards SET content = ?, updated_at = ? WHERE id = ? AND updated_at = ?",
-        [content, now, id, expectedUpdatedAt],
+        `UPDATE cards SET content = ?, updated_at = ?
+         WHERE id = ? AND updated_at = ?
+           AND (locked_by IS NULL OR locked_at IS NULL OR locked_at < ?)`,
+        [content, now, id, expectedUpdatedAt, cutoff],
       );
       if (db.getRowsModified() !== 1) {
         throw new Error("Card was modified since it was read");

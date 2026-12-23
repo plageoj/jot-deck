@@ -122,7 +122,7 @@ flowchart LR
 #### `patch_card`
 - **引数**: `card_id`（string, ULID, 必須）, `content`（string, 必須）, `expected_updated_at`（string, 必須 ―― 直前に読んだ `updated_at`）
 - **返り値**: `{ card_id, updated_at }`
-- **意味**: 既存カードの本文を確定置換。永続化し同期に乗る。タグは再抽出される。ストリーミングの途中表示ではなく**確定 edit のみ**（`card.stream.*` は非公開）。`expected_updated_at` は**必須**で、ユーザ手編集との lost update を楽観ロックで防ぐ（`002-data-structure.md` §5.3 の compare-and-swap。現在値と不一致なら拒否 → `read_card` で再読込して再試行）。無条件上書きは公開せず、更新は常に CAS で守られる。
+- **意味**: 既存カードの本文を確定置換。永続化し同期に乗る。タグは再抽出される。ストリーミングの途中表示ではなく**確定 edit のみ**（`card.stream.*` は非公開）。`expected_updated_at` は**必須**で、ユーザ手編集との lost update を楽観ロックで防ぐ（`002-data-structure.md` §5.3 の compare-and-swap。現在値と不一致なら拒否 → `read_card` で再読込して再試行）。無条件上書きは公開せず、更新は常に CAS で守られる。加えて、他者が占有中（ユーザの手編集中・Reporter のストリーム中, `002` §5.2）のカードへの patch は `updated_at` が一致していても拒否される（`002` §5.1）―― 占有者の確定で patch が黙って上書きされないようにするため。ロックの解放（またはリース失効）後に再読込して再試行する。
 
 #### `move_card`
 - **引数**: `card_id`（string, ULID, 必須）, `to_column_id`（string, ULID, 任意 ―― 省略時は同カラム内で並べ替え）, `before_card_id` / `after_card_id`（string, ULID, どちらか任意 ―― 省略時は移動先カラムの末尾）
@@ -132,7 +132,7 @@ flowchart LR
 #### `delete_card`
 - **引数**: `card_id`（string, ULID, 必須）
 - **返り値**: `{ card_id, deleted_at }`
-- **意味**: カードを**論理削除**（`deleted_at` を打つ）。物理削除・カラム連動削除・復元はエージェントに公開しない ―― 30 日後の物理削除は本体の cleanup が担い、復元はユーザの削除スタック（`u` / ゴミ箱）に委ねる。誤削除しても失われないことを安全域（§5）の前提にする。この tool は書き込みスコープに `delete` 権限が含まれる場合のみ有効（§5）。
+- **意味**: カードを**論理削除**（`deleted_at` を打つ）。物理削除・カラム連動削除・復元はエージェントに公開しない ―― 30 日後の物理削除は本体の cleanup が担い、復元はユーザの削除スタック（`u` / ゴミ箱）に委ねる。誤削除しても失われないことを安全域（§5）の前提にする。他者が占有中（`002` §5.2）のカードは削除を拒否する（占有者の確定を失敗させないため）。この tool は書き込みスコープに `delete` 権限が含まれる場合のみ有効（§5）。
 
 #### `ensure_column`
 - **引数**: `deck_id`（string, ULID, 作成/検索先の Deck。1 Deck 固定接続以外では必須 → §4.5）, `name`（string, 必須）, `description`（string, 任意 ―― 分類軸の 1 行説明。`002-data-structure.md` の Column `description`。140 字以内で改行を含まない（ツール定義の `maxLength: 140`）。新規作成時だけ使い、既存カラムの取得では無視するが、上限の検査は取得時も行う）, `private`（bool, 任意, 既定 `false`）。作成先は**指定 Deck 内に限る**（Deck 越え・Deck 作成は不可 → §4.4）。
@@ -254,7 +254,7 @@ flowchart LR
 
 **4. tool description と error をティーチング面に使う**
 - 各 tool の description に制約と最小の呼び出し例（「まず `list_columns` で ID を得てから書く」）。capability を deny した書き込み tool は `tools/list` に出さない。
-- **error を誘導に使う**：tool の失敗は JSON-RPC エラーではなく `isError: true` の結果として返し、モデルが読んで自己修正できるようにする。長さ超過は「最大 N 文字、複数カードに分割せよ」、カラム説明の超過・改行は「最大 140 文字、短い 1 行にせよ」、`deck_id` 省略は「`list_decks` で選んで渡せ」、`patch_card` の競合は「再読込して再試行せよ」と返す。エージェントは error で正しい振る舞いに収束する。
+- **error を誘導に使う**：tool の失敗は JSON-RPC エラーではなく `isError: true` の結果として返し、モデルが読んで自己修正できるようにする。長さ超過は「最大 N 文字、複数カードに分割せよ」、カラム説明の超過・改行は「最大 140 文字、短い 1 行にせよ」、`deck_id` 省略は「`list_decks` で選んで渡せ」、`patch_card` の競合は「再読込して再試行せよ」、占有中のカードへの `patch_card` / `delete_card` は「ロック解放後に再試行せよ」と返す。エージェントは error で正しい振る舞いに収束する。
 
 ---
 
