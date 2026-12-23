@@ -22,7 +22,7 @@ When starting work in a fresh worktree, run `pnpm install` from the repository r
 ```bash
 pnpm --filter app test        # Run frontend tests in watch mode
 pnpm --filter app test:run    # Run frontend tests once
-pnpm --filter app test:e2e    # Run Playwright E2E tests (browser + WASM SQLite, see docs/004)
+pnpm --filter app test:e2e    # Run Playwright E2E tests (browser + WASM SQLite)
 ```
 
 To launch and drive the app headlessly (screenshots, keybinding checks), use the
@@ -153,7 +153,6 @@ Read the `docs/` folder first to understand the specification:
 - `docs/001-keybindings.md` - Keybinding design rules and focus model (the bindings themselves live in `keybindings.ts`)
 - `docs/002-data-structure.md` - Data models and deletion rules
 - `docs/003-roadmap.md` - Development phases
-- `docs/004-e2e-testing.md` - E2E testing and WASM SQLite setup
 - `docs/005-release.md` - Release strategy (Production / Preview channels, Tauri updater)
 - `docs/006-tutorial.md` - Interactive onboarding tutorial (spotlight/coachmark overlay, hands-on steps)
 - `docs/007-reporter-protocol.md` - Reporter protocol (local-first streaming input adapters that append cards via stdio/JSON-RPC)
