@@ -304,6 +304,8 @@ pub enum ReplaceOutcome {
     Locked { card: Card },
     /// 本文が `expected_content` と違う。
     Changed { card: Card },
+    /// カードは論理削除済み。
+    Deleted { card: Card },
 }
 
 /// 本文が `expected_content` のままで、**かつ誰も有効な占有ロックを持っていない**ときだけ
@@ -323,9 +325,7 @@ pub fn replace_content(
     let now = Utc::now();
 
     if card.deleted_at.is_some() {
-        return Err(JotDeckError::InvalidOperation(
-            "Cannot update deleted card".to_string(),
-        ));
+        return Ok(ReplaceOutcome::Deleted { card });
     }
     if has_live_lock(&card, now) {
         return Ok(ReplaceOutcome::Locked { card });
@@ -701,16 +701,30 @@ pub fn soft_delete(conn: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// `soft_delete_unless_locked` の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeleteOutcome {
+    Deleted,
+    /// 誰かが有効な占有ロックを持っている。解放後に再試行すれば通り得る。
+    Locked,
+    AlreadyDeleted,
+}
+
 /// 誰も有効な占有ロックを持っていないときだけ Card を論理削除する（002）。
-/// 占有中なら何もせず `false` を返す。削除すると占有者の確定が失敗し、書きかけが失われるため。
-pub fn soft_delete_unless_locked(conn: &Connection, id: &str) -> Result<bool> {
+/// 占有中に削除すると占有者の確定が失敗し、書きかけが失われるため、何もせず `Locked` を返す。
+pub fn soft_delete_unless_locked(conn: &Connection, id: &str) -> Result<DeleteOutcome> {
     let tx = crate::db::write_tx(conn)?;
-    if has_live_lock(&get_by_id(&tx, id)?, Utc::now()) {
-        return Ok(false);
+    let card = get_by_id(&tx, id)?;
+    if card.deleted_at.is_some() {
+        return Ok(DeleteOutcome::AlreadyDeleted);
+    }
+    if has_live_lock(&card, Utc::now()) {
+        return Ok(DeleteOutcome::Locked);
     }
     soft_delete(&tx, id)?;
     tx.commit()?;
-    Ok(true)
+    Ok(DeleteOutcome::Deleted)
 }
 
 /// 作成直後に空のまま編集を抜けた Card を物理削除する（ゴミ箱を経由しない）。
@@ -1387,7 +1401,10 @@ mod tests {
 
         let outcome = replace_content(&conn, &card.id, "hello", "restored").unwrap();
         assert!(matches!(outcome, ReplaceOutcome::Locked { .. }));
-        assert!(!soft_delete_unless_locked(&conn, &card.id).unwrap());
+        assert_eq!(
+            soft_delete_unless_locked(&conn, &card.id).unwrap(),
+            DeleteOutcome::Locked
+        );
         let stored = get_by_id(&conn, &card.id).unwrap();
         assert_eq!(stored.content, "hello");
         assert!(stored.deleted_at.is_none());
@@ -1395,18 +1412,30 @@ mod tests {
         release_lock(&conn, &card.id, "reporter:a").unwrap();
         let outcome = replace_content(&conn, &card.id, "hello", "restored").unwrap();
         assert!(matches!(outcome, ReplaceOutcome::Applied { .. }));
-        assert!(soft_delete_unless_locked(&conn, &card.id).unwrap());
-        assert!(replace_content(&conn, &card.id, "restored", "x").is_err());
+        assert_eq!(
+            soft_delete_unless_locked(&conn, &card.id).unwrap(),
+            DeleteOutcome::Deleted
+        );
+
+        // 削除済みは占有中と区別する（再試行しても通らない）。
+        let outcome = replace_content(&conn, &card.id, "restored", "x").unwrap();
+        assert!(matches!(outcome, ReplaceOutcome::Deleted { .. }));
+        assert_eq!(
+            soft_delete_unless_locked(&conn, &card.id).unwrap(),
+            DeleteOutcome::AlreadyDeleted
+        );
     }
 
     #[test]
-    fn test_replace_outcome_wire_format() {
-        // GUI の `ReplaceContentResult`（db/types.ts）と対応する。
+    fn test_outcome_wire_format() {
+        // GUI の `ReplaceContentResult` / `DeleteCardResult`（db/types.ts）と対応する。
         let (conn, _, column_id) = setup();
         let card = new_card(&conn, &column_id);
         let json = serde_json::to_value(ReplaceOutcome::Changed { card }).unwrap();
         assert_eq!(json["status"], "changed");
         assert_eq!(json["card"]["content"], "hello");
+        let json = serde_json::to_value(DeleteOutcome::AlreadyDeleted).unwrap();
+        assert_eq!(json, "already_deleted");
     }
 
     #[test]

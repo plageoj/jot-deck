@@ -35,10 +35,13 @@ export interface DeckContents {
  * an error; `card` is the stored card in every case. */
 export interface ReplaceContentResult {
   /** `locked`: someone holds a live edit/stream lock, so a retry may succeed.
-   * `changed`: the stored content is not the expected one. */
-  status: "applied" | "locked" | "changed";
+   * `changed`: the stored content is not the expected one.
+   * `deleted`: the card is in the trash. */
+  status: "applied" | "locked" | "changed" | "deleted";
   card: Card;
 }
+
+export type DeleteCardResult = "deleted" | "locked" | "already_deleted";
 
 /**
  * Database backend interface
@@ -110,9 +113,9 @@ export interface DatabaseBackend {
   moveCardToColumn(id: string, columnId: string): Promise<Card>;
   moveCard(id: string, position: number): Promise<Card>;
   deleteCard(id: string): Promise<void>;
-  /** Like `deleteCard`, but does nothing and returns false while someone holds a
-   * live lock on the card. Used by undo/redo. */
-  deleteCardUnlessLocked(id: string): Promise<boolean>;
+  /** Like `deleteCard`, but does nothing while someone holds a live lock on the
+   * card, and reports refusals as a result. Used by undo/redo. */
+  deleteCardUnlessLocked(id: string): Promise<DeleteCardResult>;
   /** Physically delete a still-empty card whose edit lock `holder` owns,
    * bypassing the trash. Used when a newly created card is dismissed. */
   discardEmptyCard(id: string, holder: string): Promise<void>;

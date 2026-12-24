@@ -424,7 +424,8 @@ pub fn delete_card(
 ) -> Result<Card> {
     let tx = write_tx(conn)?;
     let target = writable_card(&tx, deck_id, card_id, scope)?;
-    if !card::soft_delete_unless_locked(&tx, card_id)? {
+    // `writable_card` が削除済みを弾いているので、削除できない理由は占有だけ。
+    if card::soft_delete_unless_locked(&tx, card_id)? != card::DeleteOutcome::Deleted {
         return Err(JotDeckError::Conflict(card::locked_conflict_message(&target)));
     }
     record_change(

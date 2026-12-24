@@ -28,6 +28,7 @@ import type {
   CreateColumnParams,
   CreateCardParams,
   ReplaceContentResult,
+  DeleteCardResult,
 } from "./types";
 import { columnDescriptionError } from "../columnRename";
 
@@ -537,7 +538,7 @@ export class WasmBackend implements DatabaseBackend {
     content: string,
   ): Promise<ReplaceContentResult> {
     const card = await this.getCard(id);
-    if (card.deleted_at) throw new Error("Cannot update deleted card");
+    if (card.deleted_at) return { status: "deleted", card };
     if (this.hasLiveLock(card)) return { status: "locked", card };
     if (card.content !== expectedContent) return { status: "changed", card };
 
@@ -787,19 +788,35 @@ export class WasmBackend implements DatabaseBackend {
       now,
       id,
     ]);
+    this.closePositionGap(db, card, now);
+  }
 
-    // Compact positions
+  async deleteCardUnlessLocked(id: string): Promise<DeleteCardResult> {
+    const card = await this.getCard(id);
+    if (card.deleted_at) return "already_deleted";
+    const db = this.ensureDb();
+    const now = this.now();
+    const cutoff = new Date(Date.now() - LOCK_LEASE_MS).toISOString();
+    // The lock is checked by the write itself, so a lock taken after the read
+    // above still blocks it.
+    db.run(
+      `UPDATE cards SET deleted_at = ?, updated_at = ?
+       WHERE id = ? AND deleted_at IS NULL
+         AND (locked_by IS NULL OR locked_at IS NULL OR locked_at < ?)`,
+      [now, now, id, cutoff],
+    );
+    if (db.getRowsModified() !== 1) return "locked";
+    this.closePositionGap(db, card, now);
+    return "deleted";
+  }
+
+  /** Move the cards below the deleted `card` up by one. */
+  private closePositionGap(db: Database, card: Card, now: string): void {
     db.run(
       `UPDATE cards SET position = position - 1, updated_at = ?
        WHERE column_id = ? AND position > ? AND deleted_at IS NULL`,
       [now, card.column_id, card.position]
     );
-  }
-
-  async deleteCardUnlessLocked(id: string): Promise<boolean> {
-    if (this.hasLiveLock(await this.getCard(id))) return false;
-    await this.deleteCard(id);
-    return true;
   }
 
   async discardEmptyCard(id: string, holder: string): Promise<void> {

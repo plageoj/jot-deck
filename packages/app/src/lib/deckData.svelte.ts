@@ -26,6 +26,8 @@ export const ACTIVE_DECK_SETTING_KEY = "active_deck_id";
 
 const CARD_OCCUPIED_MESSAGE =
   "The card is being edited or streamed. Try again when that is finished.";
+const CARD_DELETED_MESSAGE =
+  "The card has already been deleted. This step was removed from the history.";
 
 /** Everything the board shows for one deck, loaded off-state and committed at once. */
 interface DeckSnapshot {
@@ -658,6 +660,10 @@ export class DeckData {
   ): Promise<void> {
     const { status, card } = await this.db.replaceCardContent(cardId, from, to);
     if (status === "locked") throw new Error(CARD_OCCUPIED_MESSAGE);
+    if (status === "deleted") {
+      await this.refreshDeck();
+      throw new StaleUndoError(CARD_DELETED_MESSAGE);
+    }
     this.replaceCard(card);
     await this.refreshDeckTags();
     if (status === "changed") {
@@ -865,10 +871,10 @@ export class DeckData {
   /** Undo/redo effect that deletes a card: rejects while it is being edited or
    * streamed, since deleting it would lose the unfinished text. */
   private async deleteUnoccupiedCard(cardId: string): Promise<void> {
-    if (!(await this.db.deleteCardUnlessLocked(cardId))) {
-      throw new Error(CARD_OCCUPIED_MESSAGE);
-    }
+    const result = await this.db.deleteCardUnlessLocked(cardId);
+    if (result === "locked") throw new Error(CARD_OCCUPIED_MESSAGE);
     await this.refreshDeck();
+    if (result === "already_deleted") throw new StaleUndoError(CARD_DELETED_MESSAGE);
   }
 
   async deleteCard(cardId: string, record = true): Promise<boolean> {

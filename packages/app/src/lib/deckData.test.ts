@@ -484,17 +484,36 @@ describe("DeckData CRUD", () => {
     expect(data.history.canRedo).toBe(false);
   });
 
+  it("steps on a card someone else deleted are dropped, so older ones stay reachable", async () => {
+    await data.renameColumn("col-active", "Renamed Col");
+    const card = await data.createCard("col-active", "old");
+    const session = await data.startCardEdit(card!.id);
+    await data.saveCardEdit(session!, "new", true);
+    vi.spyOn(mockBackend, "replaceCardContent").mockResolvedValueOnce({
+      status: "deleted",
+      card: makeCard(card!.id, "col-active", { content: "new" }),
+    });
+    vi.spyOn(mockBackend, "deleteCardUnlessLocked").mockResolvedValueOnce("already_deleted");
+
+    await expect(data.history.undo()).rejects.toThrow("already been deleted");
+    await expect(data.history.undo()).rejects.toThrow("already been deleted");
+    await data.history.undo();
+
+    expect(data.columns[0].name).toBe("col-active-name");
+    expect(data.history.canUndo).toBe(false);
+  });
+
   it("create undo and delete redo are refused while the card is occupied", async () => {
     const locked = vi.spyOn(mockBackend, "deleteCardUnlessLocked");
 
     await data.createCard("col-active", "idea");
-    locked.mockResolvedValueOnce(false);
+    locked.mockResolvedValueOnce("locked");
     await expect(data.history.undo()).rejects.toThrow("being edited or streamed");
     expect(data.history.canUndo).toBe(true);
 
     await data.deleteCard("card-1");
     await data.history.undo();
-    locked.mockResolvedValueOnce(false);
+    locked.mockResolvedValueOnce("locked");
     await expect(data.history.redo()).rejects.toThrow("being edited or streamed");
     expect(data.history.canRedo).toBe(true);
     locked.mockRestore();

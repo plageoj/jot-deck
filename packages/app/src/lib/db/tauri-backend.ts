@@ -14,6 +14,7 @@ import type {
   CreateCardParams,
   DeckContents,
   ReplaceContentResult,
+  DeleteCardResult,
 } from "./types";
 
 export class TauriBackend implements DatabaseBackend {
@@ -176,8 +177,8 @@ export class TauriBackend implements DatabaseBackend {
     return invoke("delete_card", { id });
   }
 
-  async deleteCardUnlessLocked(id: string): Promise<boolean> {
-    return invoke<boolean>("delete_card_unless_locked", { id });
+  async deleteCardUnlessLocked(id: string): Promise<DeleteCardResult> {
+    return invoke<DeleteCardResult>("delete_card_unless_locked", { id });
   }
 
   discardEmptyCard(id: string, holder: string): Promise<void> {

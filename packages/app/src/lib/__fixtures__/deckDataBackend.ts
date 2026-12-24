@@ -171,7 +171,7 @@ export const mockBackend: Partial<DatabaseBackend> = {
   },
   deleteCardUnlessLocked: (id) => {
     deckState.deleteCardCalls.push(id);
-    return Promise.resolve(true);
+    return Promise.resolve("deleted");
   },
   discardEmptyCard: (id) => {
     deckState.discardEmptyCardCalls.push(id);

@@ -332,7 +332,10 @@ fn delete_card(state: State<AppState>, id: String) -> CommandResult<()> {
 }
 
 #[tauri::command]
-fn delete_card_unless_locked(state: State<AppState>, id: String) -> CommandResult<bool> {
+fn delete_card_unless_locked(
+    state: State<AppState>,
+    id: String,
+) -> CommandResult<card::DeleteOutcome> {
     let conn = get_conn(&state)?;
     card::soft_delete_unless_locked(&conn, &id).map_err(Into::into)
 }
