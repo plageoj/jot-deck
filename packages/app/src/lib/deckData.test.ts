@@ -430,6 +430,115 @@ describe("DeckData CRUD", () => {
     expect(data.cardsByColumn["col-active"][0].content).toBe("new content");
   });
 
+  it("edit undo/redo is conditional on the content the previous step left", async () => {
+    state.cardsByColumn = new Map([
+      ["col-active", [makeCard("card-1", "col-active", { content: "old" })]],
+    ]);
+    await data.refreshDeck();
+    const replace = vi.spyOn(mockBackend, "replaceCardContent");
+    const session = await data.startCardEdit("card-1");
+    await data.saveCardEdit(session!, "new", true);
+
+    await data.history.undo();
+    await data.history.redo();
+
+    expect(replace.mock.calls).toEqual([
+      ["card-1", "new", "old"],
+      ["card-1", "old", "new"],
+    ]);
+    replace.mockRestore();
+  });
+
+  it("the active tag filter follows an edit and its undo/redo", async () => {
+    state.cardsByColumn = new Map([
+      ["col-active", [makeCard("card-1", "col-active", { content: "plain" })]],
+    ]);
+    await data.refreshDeck();
+    data.filterByTag("idea");
+    const matches = () => [...data.filteredCardIds!];
+    expect(matches()).toEqual([]);
+
+    const session = await data.startCardEdit("card-1");
+    await data.saveCardEdit(session!, "now an #idea", true);
+    expect(matches()).toEqual(["card-1"]);
+
+    await data.history.undo();
+    expect(matches()).toEqual([]);
+
+    await data.history.redo();
+    expect(matches()).toEqual(["card-1"]);
+  });
+
+  it("edit undo of an occupied card is refused but stays available", async () => {
+    state.cardsByColumn = new Map([
+      ["col-active", [makeCard("card-1", "col-active", { content: "old" })]],
+    ]);
+    await data.refreshDeck();
+    const session = await data.startCardEdit("card-1");
+    await data.saveCardEdit(session!, "new", true);
+    vi.spyOn(mockBackend, "replaceCardContent").mockResolvedValueOnce({
+      status: "locked",
+      card: makeCard("card-1", "col-active", { content: "new" }),
+    });
+
+    await expect(data.history.undo()).rejects.toThrow("being edited or streamed");
+    expect(data.history.canUndo).toBe(true);
+    expect(data.history.canRedo).toBe(false);
+  });
+
+  it("edit undo keeps content changed by someone else, shows it, and drops the step", async () => {
+    state.cardsByColumn = new Map([
+      ["col-active", [makeCard("card-1", "col-active", { content: "old" })]],
+    ]);
+    await data.refreshDeck();
+    const session = await data.startCardEdit("card-1");
+    await data.saveCardEdit(session!, "new", true);
+    vi.spyOn(mockBackend, "replaceCardContent").mockResolvedValueOnce({
+      status: "changed",
+      card: makeCard("card-1", "col-active", { content: "patched" }),
+    });
+
+    await expect(data.history.undo()).rejects.toThrow("changed by someone else");
+    expect(data.cardsByColumn["col-active"][0].content).toBe("patched");
+    expect(data.history.canUndo).toBe(false);
+    expect(data.history.canRedo).toBe(false);
+  });
+
+  it("steps on a card someone else deleted are dropped, so older ones stay reachable", async () => {
+    await data.renameColumn("col-active", "Renamed Col");
+    const card = await data.createCard("col-active", "old");
+    const session = await data.startCardEdit(card!.id);
+    await data.saveCardEdit(session!, "new", true);
+    vi.spyOn(mockBackend, "replaceCardContent").mockResolvedValueOnce({
+      status: "deleted",
+      card: makeCard(card!.id, "col-active", { content: "new" }),
+    });
+    vi.spyOn(mockBackend, "deleteCardUnlessLocked").mockResolvedValueOnce("already_deleted");
+
+    await expect(data.history.undo()).rejects.toThrow("already been deleted");
+    await expect(data.history.undo()).rejects.toThrow("already been deleted");
+    await data.history.undo();
+
+    expect(data.columns[0].name).toBe("col-active-name");
+    expect(data.history.canUndo).toBe(false);
+  });
+
+  it("create undo and delete redo are refused while the card is occupied", async () => {
+    const locked = vi.spyOn(mockBackend, "deleteCardUnlessLocked");
+
+    await data.createCard("col-active", "idea");
+    locked.mockResolvedValueOnce("locked");
+    await expect(data.history.undo()).rejects.toThrow("being edited or streamed");
+    expect(data.history.canUndo).toBe(true);
+
+    await data.deleteCard("card-1");
+    await data.history.undo();
+    locked.mockResolvedValueOnce("locked");
+    await expect(data.history.redo()).rejects.toThrow("being edited or streamed");
+    expect(data.history.canRedo).toBe(true);
+    locked.mockRestore();
+  });
+
   it("moveCard undo/redo restores the original position", async () => {
     state.cardsByColumn = new Map([
       [

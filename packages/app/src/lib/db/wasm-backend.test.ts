@@ -133,6 +133,62 @@ describe("WasmBackend GUI card edit surface", () => {
     expect((await backend.getCard(card.id)).content).toBe("before");
   });
 
+  it("replaces content after a move and score change, but not after another edit", async () => {
+    const backend = new WasmBackend();
+    const deck = await backend.createDeck({ name: "Test deck" });
+    const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
+    const card = await backend.createCard({ column_id: column.id, content: "after #new" });
+    await backend.createCard({ column_id: column.id, content: "other" });
+    await backend.moveCard(card.id, 1);
+    await backend.updateCardScore(card.id, 1);
+
+    const applied = await backend.replaceCardContent(card.id, "after #new", "before #old");
+    expect(applied).toMatchObject({
+      status: "applied",
+      card: { content: "before #old", position: 1, score: 1 },
+    });
+    expect((await backend.getTagsByDeck(deck.id)).map((tag) => tag.name)).toEqual(["old"]);
+
+    const changed = await backend.replaceCardContent(card.id, "after #new", "overwrite");
+    expect(changed).toMatchObject({ status: "changed", card: { content: "before #old" } });
+    expect((await backend.getCard(card.id)).content).toBe("before #old");
+  });
+
+  it("refuses a conditional replace and delete until the live lock is released", async () => {
+    const backend = new WasmBackend();
+    const deck = await backend.createDeck({ name: "Test deck" });
+    const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
+    const card = await backend.createCard({ column_id: column.id, content: "before" });
+    await backend.acquireCardLock(card.id, "owner");
+
+    expect((await backend.replaceCardContent(card.id, "before", "after")).status).toBe("locked");
+    expect(await backend.deleteCardUnlessLocked(card.id)).toBe("locked");
+    expect(await backend.getCard(card.id)).toMatchObject({ content: "before", deleted_at: null });
+
+    await backend.releaseCardLock(card.id, "owner");
+    expect((await backend.replaceCardContent(card.id, "before", "after")).status).toBe("applied");
+    expect(await backend.deleteCardUnlessLocked(card.id)).toBe("deleted");
+    expect((await backend.replaceCardContent(card.id, "after", "x")).status).toBe("deleted");
+    expect(await backend.deleteCardUnlessLocked(card.id)).toBe("already_deleted");
+  });
+
+  it("does not delete a card locked while the conditional delete is in flight", async () => {
+    const backend = new WasmBackend();
+    const deck = await backend.createDeck({ name: "Test deck" });
+    const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
+    const card = await backend.createCard({ column_id: column.id, content: "before" });
+
+    const read = backend.getCard.bind(backend);
+    vi.spyOn(backend, "getCard").mockImplementationOnce(async (id) => {
+      const unlocked = await read(id);
+      await backend.acquireCardLock(id, "owner");
+      return unlocked;
+    });
+
+    expect(await backend.deleteCardUnlessLocked(card.id)).toBe("locked");
+    expect((await backend.getCard(card.id)).deleted_at).toBeNull();
+  });
+
   it("does not let a non-owner save or release another editor's lease", async () => {
     const backend = new WasmBackend();
     const deck = await backend.createDeck({ name: "Test deck" });

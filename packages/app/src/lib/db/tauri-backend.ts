@@ -13,6 +13,8 @@ import type {
   CreateColumnParams,
   CreateCardParams,
   DeckContents,
+  ReplaceContentResult,
+  DeleteCardResult,
 } from "./types";
 
 export class TauriBackend implements DatabaseBackend {
@@ -99,8 +101,16 @@ export class TauriBackend implements DatabaseBackend {
     return invoke<Card>("create_card", { params });
   }
 
-  async updateCardContent(id: string, content: string): Promise<Card> {
-    return invoke<Card>("update_card_content", { id, content });
+  async replaceCardContent(
+    id: string,
+    expectedContent: string,
+    content: string,
+  ): Promise<ReplaceContentResult> {
+    return invoke<ReplaceContentResult>("replace_card_content", {
+      id,
+      expectedContent,
+      content,
+    });
   }
 
   async acquireCardLock(id: string, holder: string): Promise<Card> {
@@ -165,6 +175,10 @@ export class TauriBackend implements DatabaseBackend {
 
   async deleteCard(id: string): Promise<void> {
     return invoke("delete_card", { id });
+  }
+
+  async deleteCardUnlessLocked(id: string): Promise<DeleteCardResult> {
+    return invoke<DeleteCardResult>("delete_card_unless_locked", { id });
   }
 
   discardEmptyCard(id: string, holder: string): Promise<void> {

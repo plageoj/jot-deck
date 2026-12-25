@@ -2,6 +2,12 @@ import type { DeckData } from "./deckData.svelte";
 import type { FocusManager } from "./focusManager.svelte";
 import { settingsStore } from "./settings.svelte";
 
+/** Text of a rejected effect. Tauri commands reject with a plain `{ message }`. */
+function errorText(error: unknown): string {
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === "string" ? message : String(error);
+}
+
 /**
  * Handles actions that are independent of the current column/card focus mode.
  * Mode-specific board actions remain in ActionDispatcher.
@@ -62,7 +68,7 @@ export function executeGlobalAction(
         .then(
           () => true,
           (error) => {
-            data.error = `Failed to undo: ${error}`;
+            data.error = `Failed to undo: ${errorText(error)}`;
             return true;
           },
         )
@@ -73,7 +79,7 @@ export function executeGlobalAction(
         .then(
           () => true,
           (error) => {
-            data.error = `Failed to redo: ${error}`;
+            data.error = `Failed to redo: ${errorText(error)}`;
             return true;
           },
         )

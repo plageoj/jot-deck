@@ -133,6 +133,19 @@ describe("ActionDispatcher with no columns loaded", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
+  it("shows the reason when an undo is refused", async () => {
+    // Tauri commands reject with a plain object, not an Error.
+    data.history.push({
+      undo: () => Promise.reject({ message: "card is gone" }),
+      redo: async () => {},
+    });
+
+    dispatcher.handleKeydown(makeKeyEvent({ key: "u" }));
+    await flushPromises();
+
+    expect(data.error).toBe("Failed to undo: card is gone");
+  });
+
   it("pops the redo stack via `Ctrl+r` when no columns exist", async () => {
     const redo = vi.fn(async () => {});
     data.history.push({ undo: async () => {}, redo });

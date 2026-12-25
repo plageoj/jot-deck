@@ -152,8 +152,8 @@ export const mockBackend: Partial<DatabaseBackend> = {
     if (cards) deckState.cardsByColumn.set(params.column_id, [...cards, card]);
     return Promise.resolve(card);
   },
-  updateCardContent: (id, content) =>
-    Promise.resolve(makeCard(id, "col-active", { content })),
+  replaceCardContent: (id, _expectedContent, content) =>
+    Promise.resolve({ status: "applied", card: { ...findCard(id), content } }),
   acquireCardLock: (id) => Promise.resolve({ ...findCard(id), locked_by: "user" }),
   updateCardContentCasOwned: (id, holder, content) =>
     Promise.resolve({ ...findCard(id), content, locked_by: holder }),
@@ -168,6 +168,10 @@ export const mockBackend: Partial<DatabaseBackend> = {
   deleteCard: (id) => {
     deckState.deleteCardCalls.push(id);
     return Promise.resolve();
+  },
+  deleteCardUnlessLocked: (id) => {
+    deckState.deleteCardCalls.push(id);
+    return Promise.resolve("deleted");
   },
   discardEmptyCard: (id) => {
     deckState.discardEmptyCardCalls.push(id);

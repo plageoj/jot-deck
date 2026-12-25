@@ -185,6 +185,11 @@ test.describe("Jot Deck Demo", () => {
     // ========================================
     // Scene 10: Reorder cards
     // ========================================
+    // The first two cards are copies of each other, so swapping them would not
+    // show in the texts. Reorder the last card, whose text is unique.
+    await page.keyboard.press("Shift+G");
+    await expect(focusedCard(page)).toContainText("Add more features");
+
     const orderBeforeReorder = await cardTexts(page, 1);
     const reordered = (await focusedCard(page).innerText()).trim();
     const reorderedIndex = orderBeforeReorder.findIndex((t) => t.trim() === reordered);

@@ -223,13 +223,14 @@ fn create_card(state: State<AppState>, params: CreateCardParams) -> CommandResul
 }
 
 #[tauri::command]
-fn update_card_content(
+fn replace_card_content(
     state: State<AppState>,
     id: String,
+    expected_content: String,
     content: String,
-) -> CommandResult<Card> {
+) -> CommandResult<card::ReplaceOutcome> {
     let conn = get_conn(&state)?;
-    card::update_content(&conn, &id, &content).map_err(Into::into)
+    card::replace_content(&conn, &id, &expected_content, &content).map_err(Into::into)
 }
 
 #[tauri::command]
@@ -328,6 +329,15 @@ fn move_card(state: State<AppState>, id: String, position: i32) -> CommandResult
 fn delete_card(state: State<AppState>, id: String) -> CommandResult<()> {
     let conn = get_conn(&state)?;
     card::soft_delete(&conn, &id).map_err(Into::into)
+}
+
+#[tauri::command]
+fn delete_card_unless_locked(
+    state: State<AppState>,
+    id: String,
+) -> CommandResult<card::DeleteOutcome> {
+    let conn = get_conn(&state)?;
+    card::soft_delete_unless_locked(&conn, &id).map_err(Into::into)
 }
 
 #[tauri::command]
@@ -597,7 +607,7 @@ pub fn run() {
             get_cards_by_column,
             get_card,
             create_card,
-            update_card_content,
+            replace_card_content,
             acquire_card_lock,
             update_card_content_cas,
             update_card_content_cas_owned,
@@ -607,6 +617,7 @@ pub fn run() {
             move_card_to_column,
             move_card,
             delete_card,
+            delete_card_unless_locked,
             discard_empty_card,
             restore_card,
             get_deleted_cards,

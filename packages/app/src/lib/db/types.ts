@@ -31,6 +31,18 @@ export interface DeckContents {
   tags: Tag[];
 }
 
+/** Result of a conditional content write. A refusal is an expected outcome, not
+ * an error; `card` is the stored card in every case. */
+export interface ReplaceContentResult {
+  /** `locked`: someone holds a live edit/stream lock, so a retry may succeed.
+   * `changed`: the stored content is not the expected one.
+   * `deleted`: the card is in the trash. */
+  status: "applied" | "locked" | "changed" | "deleted";
+  card: Card;
+}
+
+export type DeleteCardResult = "deleted" | "locked" | "already_deleted";
+
 /**
  * Database backend interface
  *
@@ -70,7 +82,14 @@ export interface DatabaseBackend {
   getCardsByColumn(columnId: string): Promise<Card[]>;
   getCard(id: string): Promise<Card>;
   createCard(params: CreateCardParams): Promise<Card>;
-  updateCardContent(id: string, content: string): Promise<Card>;
+  /** Replace the content only while it still equals `expectedContent` and nobody
+   * holds a live lock. Used by undo/redo: unlike `updateCardContentCas`, moves
+   * and score changes in between do not count as a conflict. */
+  replaceCardContent(
+    id: string,
+    expectedContent: string,
+    content: string,
+  ): Promise<ReplaceContentResult>;
   acquireCardLock(id: string, holder: string): Promise<Card>;
   updateCardContentCas(
     id: string,
@@ -94,6 +113,9 @@ export interface DatabaseBackend {
   moveCardToColumn(id: string, columnId: string): Promise<Card>;
   moveCard(id: string, position: number): Promise<Card>;
   deleteCard(id: string): Promise<void>;
+  /** Like `deleteCard`, but does nothing while someone holds a live lock on the
+   * card, and reports refusals as a result. Used by undo/redo. */
+  deleteCardUnlessLocked(id: string): Promise<DeleteCardResult>;
   /** Physically delete a still-empty card whose edit lock `holder` owns,
    * bypassing the trash. Used when a newly created card is dismissed. */
   discardEmptyCard(id: string, holder: string): Promise<void>;

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { UndoStack } from "./undoStack";
+import { StaleUndoError, UndoStack } from "./undoStack";
 
 function makeEntry() {
   return { undo: vi.fn(async () => {}), redo: vi.fn(async () => {}) };
@@ -43,6 +43,25 @@ describe("UndoStack", () => {
     const stack = new UndoStack();
     expect(await stack.undo()).toBe(false);
     expect(await stack.redo()).toBe(false);
+  });
+
+  it("drops an entry whose effect is stale so older entries stay reachable", async () => {
+    const stack = new UndoStack();
+    const older = makeEntry();
+    const stale = makeEntry();
+    stale.undo.mockRejectedValueOnce(new StaleUndoError("changed"));
+    stack.push(older);
+    stack.push(stale);
+
+    await expect(stack.undo()).rejects.toThrow("changed");
+    expect(stack.canRedo).toBe(false);
+    await stack.undo();
+    expect(older.undo).toHaveBeenCalledOnce();
+
+    older.redo.mockRejectedValueOnce(new StaleUndoError("changed"));
+    await expect(stack.redo()).rejects.toThrow("changed");
+    expect(stack.canUndo).toBe(false);
+    expect(stack.canRedo).toBe(false);
   });
 
   it("pops entries newest-first", async () => {
