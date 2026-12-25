@@ -330,12 +330,14 @@ export class DeckData {
   }
 
   /**
-   * Refresh only the deck's tags after an in-place card content patch. Saves
+   * Refresh only what depends on tags (the active tag filter and the deck's
+   * tag list) after an in-place card content patch. Saves
    * happen mid-edit, where a full board reload is deliberately deferred (see
    * the external-change effect in +page.svelte). Commits only if no deck load
    * started meanwhile — such a load carries fresher tags itself.
    */
   private async refreshDeckTags(): Promise<void> {
+    if (this.activeTagFilter) this.filterByTag(this.activeTagFilter);
     const deckId = this.currentDeck?.id;
     if (!deckId) return;
     const generation = this.deckLoadGeneration;

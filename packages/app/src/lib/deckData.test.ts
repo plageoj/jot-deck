@@ -449,6 +449,26 @@ describe("DeckData CRUD", () => {
     replace.mockRestore();
   });
 
+  it("the active tag filter follows an edit and its undo/redo", async () => {
+    state.cardsByColumn = new Map([
+      ["col-active", [makeCard("card-1", "col-active", { content: "plain" })]],
+    ]);
+    await data.refreshDeck();
+    data.filterByTag("idea");
+    const matches = () => [...data.filteredCardIds!];
+    expect(matches()).toEqual([]);
+
+    const session = await data.startCardEdit("card-1");
+    await data.saveCardEdit(session!, "now an #idea", true);
+    expect(matches()).toEqual(["card-1"]);
+
+    await data.history.undo();
+    expect(matches()).toEqual([]);
+
+    await data.history.redo();
+    expect(matches()).toEqual(["card-1"]);
+  });
+
   it("edit undo of an occupied card is refused but stays available", async () => {
     state.cardsByColumn = new Map([
       ["col-active", [makeCard("card-1", "col-active", { content: "old" })]],
