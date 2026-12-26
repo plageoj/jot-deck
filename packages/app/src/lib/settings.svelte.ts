@@ -1,8 +1,8 @@
 import { getDatabase, isTauri, type DatabaseBackend } from "./db";
 import {
-  formatSequence,
+  findShortcut,
+  formatBinding,
   setKeybindingOverrides,
-  shortcutFor,
   type FocusMode,
   type KeyBinding,
   type KeybindingOverrides,
@@ -226,8 +226,8 @@ export class SettingsStore {
   shortcutLabel(action: string, modes?: FocusMode[]): string | null {
     void this.state.keybindingOverrides;
     void this.state.customKeybindings;
-    const sequence = shortcutFor(action, modes, { inBrowser: !isTauri() });
-    return sequence === null ? null : formatSequence(sequence);
+    const binding = findShortcut(action, modes, { inBrowser: !isTauri() });
+    return binding && formatBinding(binding);
   }
 
   /** Persist the current state. Writes are serialized via writeChain. */

@@ -34,6 +34,7 @@
     settingsStore,
   } from "#lib/settings.svelte.ts";
   import { updaterStore } from "#lib/updater.svelte.ts";
+  import { formatBinding } from "#lib/keybindings.ts";
   import { isWebDemo } from "#lib/webDemo.ts";
   import type { Column, Deck, EditEntry, TrashItem } from "#lib/types.ts";
   import "#lib/styles/theme.css";
@@ -402,7 +403,7 @@
   <UpdateBanner />
   <header class="header">
     <h1>{data.currentDeck?.name ?? "Jot Deck"}</h1>
-    <button onclick={() => focus.openPalette("deck")} title="Manage Decks (Ctrl+P)"
+    <button onclick={() => focus.openPalette("deck")} title="Manage Decks ({formatBinding({ sequence: 'Ctrl+P' })})"
       >Manage Decks</button
     >
     <button onclick={() => data.createColumn()} disabled={!data.isDeckLoaded}
@@ -416,7 +417,7 @@
     <button
       class="header-spacer"
       onclick={() => (focus.showSettings = true)}
-      title="Settings (Ctrl+,)"
+      title="Settings ({formatBinding({ sequence: 'Ctrl+,' })})"
       aria-label="Open settings">Settings</button
     >
   </header>

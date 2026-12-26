@@ -4,9 +4,10 @@
   import {
     DEFAULT_KEYBINDINGS,
     findKeybindingConflicts,
-    formatSequence,
+    formatBinding,
     getKnownActions,
     signatureOf,
+    toStoredSequence,
     type FocusMode,
     type KeybindingConflict,
   } from "#lib/keybindings.ts";
@@ -56,6 +57,8 @@
   interface BaseRow {
     signature: string;
     defaultSequence: string;
+    /** `ctrlOnly` of the default binding. It holds only for the default key. */
+    defaultCtrlOnly?: boolean;
     modes: FocusMode[];
   }
 
@@ -86,6 +89,7 @@
       const row: BaseRow = {
         signature: signatureOf(b),
         defaultSequence: b.sequence,
+        defaultCtrlOnly: b.ctrlOnly,
         modes: b.modes,
       };
       const key = `${scope}|${b.action}`;
@@ -99,6 +103,14 @@
     }
     return groups;
   })();
+
+  function rowLabel(row: BindingRow): string {
+    if (row.current === null) return "";
+    return formatBinding({
+      sequence: row.current,
+      ctrlOnly: row.defaultCtrlOnly && row.current === row.defaultSequence,
+    });
+  }
 
   let filter = $state("");
 
@@ -124,6 +136,7 @@
       g.rows.some(
         (r) =>
           (r.current ?? "").toLowerCase().includes(f) ||
+          rowLabel(r).toLowerCase().includes(f) ||
           r.defaultSequence.toLowerCase().includes(f),
       );
 
@@ -185,14 +198,23 @@
     pendingSequence = "";
   }
 
+  /**
+   * The key to record for a press, or null for one that cannot be bound. Cmd
+   * is stored as Ctrl. Cmd / Win combos the OS owns keep their OS behavior.
+   */
+  function captureKey(event: KeyboardEvent): string | null {
+    const token = normalizeKey(event);
+    if (token !== null || !event.metaKey) event.preventDefault();
+    return token && toStoredSequence(token);
+  }
+
   function handleRemapKeydown(event: KeyboardEvent) {
-    event.preventDefault();
     event.stopPropagation();
+    const token = captureKey(event);
     if (event.key === "Escape") {
       cancelRemap();
       return;
     }
-    const token = normalizeKey(event);
     if (token === null) return;
     pendingSequence += token;
   }
@@ -283,13 +305,12 @@
   }
 
   function handleAddKeydown(event: KeyboardEvent) {
-    event.preventDefault();
     event.stopPropagation();
+    const token = captureKey(event);
     if (event.key === "Escape") {
       addCapturing = false;
       return;
     }
-    const token = normalizeKey(event);
     if (token === null) return;
     addSequence += token;
   }
@@ -323,7 +344,7 @@
     use:autofocus
     onkeydown={handler}
   >
-    {sequence ? formatSequence(sequence) : "Press keys…"}
+    {sequence ? formatBinding({ sequence }) : "Press keys…"}
   </span>
 {/snippet}
 
@@ -344,16 +365,16 @@
   </span>
 {/snippet}
 
-<!-- Conflict messages for a candidate `sequence`. Renders nothing when empty. -->
-{#snippet conflictList(list: KeybindingConflict[], sequence: string)}
+<!-- Conflict messages for a candidate sequence. Renders nothing when empty. -->
+{#snippet conflictList(list: KeybindingConflict[])}
   {#if list.length > 0}
     <div class="kb-conflicts">
       {#each list as conflict (conflict.severity + conflict.sequence)}
         <span class="kb-conflict {conflict.severity}">
           {#if conflict.severity === "error"}
-            <kbd>{formatSequence(sequence)}</kbd> already bound to “{conflict.description}”
+            <kbd>{formatBinding(conflict)}</kbd> already bound to “{conflict.description}”
           {:else}
-            overlaps <kbd>{formatSequence(conflict.sequence)}</kbd> (“{conflict.description}”)
+            overlaps <kbd>{formatBinding(conflict)}</kbd> (“{conflict.description}”)
           {/if}
         </span>
       {/each}
@@ -412,7 +433,7 @@
             >
           {:else}
             <button type="button" class="kb-key" onclick={startAddCapture}>
-              {addSequence ? formatSequence(addSequence) : "Set key"}
+              {addSequence ? formatBinding({ sequence: addSequence }) : "Set key"}
             </button>
           {/if}
           <button
@@ -422,7 +443,7 @@
             onclick={addBinding}>Add</button
           >
         </div>
-        {@render conflictList(addConflicts, addSequence)}
+        {@render conflictList(addConflicts)}
       </section>
 
       <!-- User-added bindings -->
@@ -445,7 +466,7 @@
                     title="Click to remap"
                     onclick={() => startRemapCustom(index)}
                   >
-                    {formatSequence(cb.sequence)}
+                    {formatBinding(cb)}
                   </button>
                   <button
                     type="button"
@@ -458,7 +479,7 @@
               </div>
             </div>
             {#if isEditingCustom(index)}
-              {@render conflictList(editingConflicts, pendingSequence)}
+              {@render conflictList(editingConflicts)}
             {/if}
           {/each}
         </section>
@@ -519,7 +540,7 @@
                           title="Click to remap"
                           onclick={() => startRemapDefault(row)}
                         >
-                          {formatSequence(row.current)}
+                          {rowLabel(row)}
                         </button>
                         <button
                           type="button"
@@ -535,7 +556,7 @@
                 </div>
               </div>
               {#if group.rows.some((r) => isEditingDefault(r.signature))}
-                {@render conflictList(editingConflicts, pendingSequence)}
+                {@render conflictList(editingConflicts)}
               {/if}
             {/each}
           </div>

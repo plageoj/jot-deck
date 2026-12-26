@@ -1,7 +1,7 @@
 import type { DeckData } from "./deckData.svelte";
 import type { FocusManager } from "./focusManager.svelte";
 import type { Card, Column, EditEntry } from "./types";
-import { findAction } from "./keybindings";
+import { findAction, isValidPrefix } from "./keybindings";
 import { isModifierOnly, normalizeKey, KeySequenceProcessor } from "./keyProcessor";
 import { updaterStore } from "./updater.svelte";
 import { executeGlobalAction } from "./actionDispatchHelpers";
@@ -114,7 +114,7 @@ export class ActionDispatcher {
 
     if (focus.linkHints && this.handleLinkHintKey(event)) return;
 
-    // Cheatsheet trigger: ? or Ctrl+/
+    // Cheatsheet trigger: ? or Ctrl+/ (Cmd+/ on macOS)
     if (this.toggleCheatsheetIfTrigger(event)) return;
 
     if (data.deckLoadError || !this.boardAvailable) {
@@ -123,7 +123,7 @@ export class ActionDispatcher {
     }
 
     // Clear tag filter with Escape when active
-    if (event.key === "Escape" && data.activeTagFilter) {
+    if (event.key === "Escape" && !event.metaKey && data.activeTagFilter) {
       event.preventDefault();
       data.clearTagFilter();
       return;
@@ -138,7 +138,7 @@ export class ActionDispatcher {
     }
 
     const key = normalizeKey(event);
-    if (!key) return;
+    if (!key || this.isNativeCopy(key)) return;
 
     const result = this.keyProcessor.process(key, focus.focusMode);
     if (result.type === "action") {
@@ -187,21 +187,47 @@ export class ActionDispatcher {
 
   private handleCheatsheetKey(event: KeyboardEvent) {
     if (
-      event.key === "Escape" ||
-      event.key === "?" ||
-      (event.shiftKey && event.key === "/") ||
-      (event.ctrlKey && event.key === "/")
+      (event.key === "Escape" && !event.metaKey) ||
+      this.isCheatsheetTrigger(event)
     ) {
       event.preventDefault();
       this.focus.showCheatsheet = false;
     }
   }
 
+  /** `?` or Ctrl+/, plus Cmd+/ on macOS. Cmd+? stays with the macOS Help menu. */
+  private isCheatsheetTrigger(event: KeyboardEvent): boolean {
+    if (event.metaKey) return normalizeKey(event) === "Meta+/";
+    return (
+      event.key === "?" ||
+      (event.key === "/" && (event.shiftKey || event.ctrlKey))
+    );
+  }
+
+  /** Cmd+c / Cmd+x with text selected copies or cuts that text, not the card. */
+  private isNativeCopy(key: string): boolean {
+    return (
+      (key === "Meta+c" || key === "Meta+x") &&
+      !!globalThis.getSelection()?.toString()
+    );
+  }
+
+  /** Whether a Cmd / Win press is one Jot Deck reacts to on the board, so the
+   * OS must not also act on it. */
+  private claimsMetaKey(event: KeyboardEvent): boolean {
+    if (this.isCheatsheetTrigger(event)) return true;
+    const key = normalizeKey(event);
+    if (!key || this.isNativeCopy(key)) return false;
+    const mode = this.focus.focusMode;
+    return findAction(key, mode) !== null || isValidPrefix(key, mode);
+  }
+
   /**
    * Link hint mode: typing a hint's label (one digit, or two once there are
    * ten or more links) opens that link; a digit that starts a longer label
    * narrows the hints. Any other key dismisses the hints and is swallowed, so
-   * Escape (or a stray key) never acts on the board. Hints left behind by a
+   * Escape (or a stray key) never acts on the board; Cmd / Win combos that are
+   * no shortcut of ours still reach the OS. Hints left behind by a
    * focus change are dropped and the key is processed normally. Returns
    * whether the key was consumed.
    */
@@ -220,7 +246,7 @@ export class ActionDispatcher {
       this.focus.linkHints = hints;
       return true;
     }
-    event.preventDefault();
+    if (!event.metaKey || this.claimsMetaKey(event)) event.preventDefault();
     const plainDigit =
       /^\d$/.test(event.key) && !event.ctrlKey && !event.altKey && !event.metaKey;
     if (!plainDigit) return true;
@@ -245,11 +271,7 @@ export class ActionDispatcher {
   }
 
   private toggleCheatsheetIfTrigger(event: KeyboardEvent): boolean {
-    if (
-      event.key === "?" ||
-      (event.shiftKey && event.key === "/") ||
-      (event.ctrlKey && event.key === "/")
-    ) {
+    if (this.isCheatsheetTrigger(event)) {
       event.preventDefault();
       this.focus.showCheatsheet = !this.focus.showCheatsheet;
       return true;
