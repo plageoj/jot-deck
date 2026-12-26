@@ -1,4 +1,5 @@
 export { default as AboutDialog } from "./AboutDialog.svelte";
+export { default as ActivityPalette } from "./ActivityPalette.svelte";
 export { default as Card } from "./Card.svelte";
 export { default as Column } from "./Column.svelte";
 export { default as ColumnPalette } from "./ColumnPalette.svelte";

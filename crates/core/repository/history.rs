@@ -5,11 +5,13 @@
 //! write: the target, the operation, the before/after values of the attributes
 //! it changed, and who wrote it. GUI edits are not recorded — the session undo
 //! stack covers them. Rows are kept for 30 days (`cleanup`) and feed the GUI's
-//! Activity view, which groups them by author and restores them; restoring is a
-//! GUI operation and is never exposed to agents.
+//! Activity view, which groups them by author and restores them (`restore`);
+//! restoring is a GUI operation and is never exposed to agents.
+
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -208,14 +210,20 @@ pub(crate) fn record(
     Ok(())
 }
 
-const SELECT: &str = "SELECT id, deck_id, target_kind, target_id, op, before, after,
-        author_source, author_id, author_label, created_at
-    FROM change_history";
+/// Rows matching `filter`. 未知の op（新しいバージョンが書いた行）は、`LIMIT` の
+/// 件数に数えないよう SQL の中で除く。
+fn select(filter: &str) -> String {
+    let ops = ChangeOp::ALL.map(|op| format!("'{}'", op.as_str())).join(", ");
+    format!(
+        "SELECT id, deck_id, target_kind, target_id, op, before, after,
+            author_source, author_id, author_label, created_at
+         FROM change_history WHERE op IN ({ops}) AND {filter}"
+    )
+}
 
 fn row_to_record(row: &rusqlite::Row) -> rusqlite::Result<Option<ChangeRecord>> {
     let json = |s: Option<String>| s.and_then(|s| serde_json::from_str(&s).ok());
     let op: String = row.get(4)?;
-    // 未知の op（新しいバージョンが書いた行）は読み飛ばす。
     let Some(op) = ChangeOp::parse(&op) else {
         return Ok(None);
     };
@@ -262,7 +270,7 @@ fn collect(
 pub fn list_by_deck(conn: &Connection, deck_id: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
     collect(
         conn,
-        &format!("{SELECT} WHERE deck_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2"),
+        &select("deck_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2"),
         params![deck_id, limit as i64],
     )
 }
@@ -271,17 +279,120 @@ pub fn list_by_deck(conn: &Connection, deck_id: &str, limit: usize) -> Result<Ve
 pub fn list_by_target(conn: &Connection, target_id: &str) -> Result<Vec<ChangeRecord>> {
     collect(
         conn,
-        &format!("{SELECT} WHERE target_id = ?1 ORDER BY created_at DESC, id DESC"),
+        &select("target_id = ?1 ORDER BY created_at DESC, id DESC"),
         params![target_id],
     )
 }
+
+/// One row by id, or `None` once it has passed the retention period.
+pub(super) fn get(conn: &Connection, id: &str) -> Result<Option<ChangeRecord>> {
+    Ok(collect(conn, &select("id = ?1"), params![id])?.pop())
+}
+
+/// What the Activity view lists.
+#[derive(Debug, Clone, Serialize)]
+pub struct ActivityPage {
+    /// Newest first.
+    pub changes: Vec<ChangeRecord>,
+    /// Current text of every card (its first `CARD_LABEL_CHARS` characters) and
+    /// name of every column that `changes` refers to, by id. Includes items in
+    /// the trash; physically deleted ones are absent.
+    pub labels: HashMap<String, String>,
+    /// Older rows exist beyond the requested limit.
+    pub has_more: bool,
+}
+
+const CARD_LABEL_CHARS: i64 = 500;
+
+/// The newest `limit` changes of a deck, or of one card when `card_id` is given.
+pub fn activity(
+    conn: &Connection,
+    deck_id: &str,
+    card_id: Option<&str>,
+    limit: usize,
+) -> Result<ActivityPage> {
+    let mut changes = match card_id {
+        Some(card_id) => collect(
+            conn,
+            &select("target_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2"),
+            params![card_id, limit as i64 + 1],
+        )?,
+        None => list_by_deck(conn, deck_id, limit + 1)?,
+    };
+    let has_more = changes.len() > limit;
+    changes.truncate(limit);
+
+    let mut ids: HashSet<&str> = HashSet::new();
+    for change in &changes {
+        ids.insert(&change.target_id);
+        for value in [&change.before, &change.after].into_iter().flatten() {
+            for key in ["column_id", "after_card_id", "after_column_id"] {
+                ids.extend(value.get(key).and_then(Value::as_str));
+            }
+        }
+    }
+    let mut stmt = conn.prepare(
+        "SELECT CASE WHEN length(content) > ?2 THEN substr(content, 1, ?2) || '…' ELSE content END
+         FROM cards WHERE id = ?1
+         UNION ALL SELECT name FROM columns WHERE id = ?1",
+    )?;
+    let mut labels = HashMap::new();
+    for id in ids {
+        let label: Option<String> = stmt
+            .query_row(params![id, CARD_LABEL_CHARS], |row| row.get(0))
+            .optional()?;
+        if let Some(label) = label {
+            labels.insert(id.to_string(), label);
+        }
+    }
+    Ok(ActivityPage {
+        changes,
+        labels,
+        has_more,
+    })
+}
+
+/// Live cards whose current content is still what an external overwrite left
+/// there (the mark on the board). Editing or restoring the card clears it.
+///
+/// Writing into a blank card does not count: a Reporter fills the card it has
+/// just created that way, and no text was lost. This runs on every board load,
+/// so it reads only the newest overwrite per card through the target index;
+/// `rowid` follows insertion order. SQLite's `trim` removes only spaces unless
+/// told otherwise, so the query lists the characters of Rust's `str::trim`.
+pub fn rewritten_card_ids(conn: &Connection, deck_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(REWRITTEN_CARDS)?;
+    let ids = stmt
+        .query_map(params![deck_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
+}
+
+/// `CROSS JOIN` makes SQLite start from the deck's columns. Left to itself it
+/// starts from every live card of every deck (`idx_cards_deleted_at`).
+const REWRITTEN_CARDS: &str = "SELECT c.id
+         FROM columns col CROSS JOIN cards c ON c.column_id = col.id
+         WHERE col.deck_id = ?1 AND col.deleted_at IS NULL AND c.deleted_at IS NULL
+           AND c.content = (
+             SELECT CASE
+                 WHEN NOT json_valid(h.before) OR NOT json_valid(h.after) THEN NULL
+                 WHEN trim(json_extract(h.before, '$.content'), char(
+                     9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,
+                     8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288)) = '' THEN NULL
+                 ELSE json_extract(h.after, '$.content')
+               END
+             FROM change_history h
+             WHERE h.target_id = c.id AND h.op IN ('patch_card', 'stream_card')
+             ORDER BY h.rowid DESC LIMIT 1
+           )";
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::create_in_memory;
     use crate::models::{NewDeck, SortOrder};
-    use crate::repository::deck;
+    use crate::repository::write::{self, WriteScope};
+    use crate::repository::{card, deck};
     use serde_json::json;
 
     fn new_deck(conn: &Connection) -> String {
@@ -349,6 +460,91 @@ mod tests {
     }
 
     #[test]
+    fn activity_pages_and_labels_what_the_changes_refer_to() {
+        let conn = create_in_memory().unwrap();
+        let d = new_deck(&conn);
+        let au = Author::mcp("conn", None);
+        let sc = WriteScope::unrestricted();
+        let col = write::ensure_column(&conn, &d, "Inbox", "", false, &sc, &au).unwrap().column;
+        let a = write::append_card(&conn, &d, &col.id, &"あ".repeat(600), None, &sc, &au).unwrap();
+        let b = write::append_card(&conn, &d, &col.id, "b", None, &sc, &au).unwrap();
+        write::move_card(&conn, &d, &a.id, None, None, Some(&b.id), &sc, &au).unwrap();
+        write::delete_card(&conn, &d, &a.id, &sc, &au).unwrap();
+
+        let page = activity(&conn, &d, None, 2).unwrap();
+        assert!(page.has_more);
+        assert_eq!(page.changes.len(), 2);
+        assert_eq!(page.changes[0].op, ChangeOp::DeleteCard);
+        assert_eq!(page.labels[&col.id], "Inbox");
+        assert_eq!(page.labels[&b.id], "b");
+        assert_eq!(page.labels[&a.id], format!("{}…", "あ".repeat(500)));
+
+        let page = activity(&conn, &d, None, 5).unwrap();
+        assert!(!page.has_more);
+        assert_eq!(page.changes.len(), 5);
+
+        let page = activity(&conn, &d, Some(&b.id), 10).unwrap();
+        assert_eq!(page.changes.len(), 1);
+        assert_eq!(page.changes[0].target_id, b.id);
+    }
+
+    #[test]
+    fn rewritten_cards_are_those_still_holding_an_external_overwrite() {
+        let conn = create_in_memory().unwrap();
+        let d = new_deck(&conn);
+        let au = Author::mcp("conn", None);
+        let sc = WriteScope::unrestricted();
+        let col = write::ensure_column(&conn, &d, "Inbox", "", false, &sc, &au).unwrap().column;
+        let append =
+            |text: &str| write::append_card(&conn, &d, &col.id, text, None, &sc, &au).unwrap();
+        let patch = |id: &str, text: &str| {
+            let read = card::get_by_id(&conn, id).unwrap();
+            write::patch_card(&conn, &d, id, text, read.updated_at, &sc, &au).unwrap();
+        };
+        let marked = || rewritten_card_ids(&conn, &d).unwrap();
+
+        let a = append("a");
+        let blank = append(" \n");
+        assert!(marked().is_empty(), "adding a card is not a rewrite");
+        patch(&blank.id, "first text");
+        assert!(marked().is_empty(), "no text was lost");
+        let spaces: String = (char::MIN..=char::MAX).filter(|c| c.is_whitespace()).collect();
+        let blank = append(&spaces);
+        patch(&blank.id, "first text");
+        assert!(marked().is_empty(), "blank means the same as in Rust");
+
+        patch(&a.id, "a2");
+        assert_eq!(marked(), vec![a.id.clone()]);
+        patch(&a.id, "a3");
+        assert_eq!(marked(), vec![a.id.clone()]);
+        // Back to what the older rewrite left: only the newest one counts.
+        card::update_content(&conn, &a.id, "a2").unwrap();
+        assert!(marked().is_empty());
+        card::update_content(&conn, &a.id, "a3").unwrap();
+        card::soft_delete(&conn, &a.id).unwrap();
+        assert!(marked().is_empty(), "cards in the trash are not on the board");
+    }
+
+    #[test]
+    fn the_mark_query_reads_only_the_decks_own_cards() {
+        let conn = create_in_memory().unwrap();
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {REWRITTEN_CARDS}"))
+            .unwrap()
+            .query_map(["deck"], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let step = |index: &str| {
+            plan.iter()
+                .position(|line| line.contains(index))
+                .unwrap_or_else(|| panic!("{index} is not used: {plan:?}"))
+        };
+        assert!(step("idx_columns_deck_id") < step("idx_cards_column_id"));
+        step("idx_change_history_target");
+    }
+
+    #[test]
     fn unknown_ops_are_skipped_and_deck_deletion_cascades() {
         let conn = create_in_memory().unwrap();
         let d = new_deck(&conn);
@@ -359,6 +555,19 @@ mod tests {
         )
         .unwrap();
         assert!(list_by_deck(&conn, &d, 10).unwrap().is_empty());
+
+        // An older row this version knows: the unknown one takes no place in the page.
+        conn.execute(
+            "INSERT INTO change_history (id, deck_id, target_kind, target_id, op, author_source, author_id, created_at)
+             VALUES ('w', ?1, 'card', 'c', 'patch_card', 'mcp', 'conn', '2026-01-01T00:00:00Z')",
+            params![d],
+        )
+        .unwrap();
+        for card_id in [None, Some("c")] {
+            let page = activity(&conn, &d, card_id, 1).unwrap();
+            let ids: Vec<_> = page.changes.iter().map(|c| c.id.as_str()).collect();
+            assert_eq!((ids, page.has_more), (vec!["w"], false));
+        }
 
         deck::delete(&conn, &d).unwrap();
         let left: i64 = conn

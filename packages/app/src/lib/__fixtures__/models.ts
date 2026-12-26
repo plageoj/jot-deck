@@ -1,4 +1,4 @@
-import type { Card, Column, Deck } from "#lib/types.ts";
+import type { Card, ChangeRecord, Column, Deck } from "#lib/types.ts";
 
 export function makeDeck(id: string, name = id): Deck {
   return {
@@ -57,5 +57,23 @@ export function makeCard(
     deleted_with_column: options.deletedWithColumn ?? false,
     locked_by: options.lockedBy ?? null,
     locked_at: options.lockedAt ?? null,
+  };
+}
+
+/** An external write by the MCP connection `conn-1` unless overridden. */
+export function makeChange(
+  id: string,
+  options: Partial<ChangeRecord> & Pick<ChangeRecord, "op">,
+): ChangeRecord {
+  return {
+    id,
+    deck_id: "deck-1",
+    target_kind: options.op.endsWith("column") ? "column" : "card",
+    target_id: "card-1",
+    before: null,
+    after: null,
+    author: { source: "mcp", id: "conn-1", label: "Claude Code" },
+    created_at: "2026-01-01T00:00:00Z",
+    ...options,
   };
 }

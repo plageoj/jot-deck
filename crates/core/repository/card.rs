@@ -181,6 +181,18 @@ pub fn get_by_column_id(conn: &Connection, column_id: &str) -> Result<Vec<Card>>
     Ok(cards)
 }
 
+/// Ids of a column's live cards in order. Cheaper than `get_by_column_id` when
+/// only the arrangement matters.
+pub(super) fn ids_by_column_id(conn: &Connection, column_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id FROM cards WHERE column_id = ?1 AND deleted_at IS NULL ORDER BY position ASC",
+    )?;
+    let ids = stmt
+        .query_map(params![column_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
+}
+
 /// Card の内容を更新する
 pub fn update_content(conn: &Connection, id: &str, content: &str) -> Result<Card> {
     let card = get_by_id(conn, id)?;

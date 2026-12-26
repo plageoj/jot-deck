@@ -4,6 +4,7 @@
   import { linkHintLabels, openExternalUrl, type LinkHints } from "#lib/externalLinks.ts";
   import { settingsStore } from "#lib/settings.svelte.ts";
   import { getLoadedCardEditor, loadCardEditor } from "#lib/cardEditorLoader.ts";
+  import Icon from "./Icon.svelte";
   import MarkdownContent from "./MarkdownContent.svelte";
   import TagHighlight from "./TagHighlight.svelte";
 
@@ -19,6 +20,8 @@
      * card is read-only and shows an "AI generating" affordance; the streamed
      * text is displayed instead of the committed content. */
     streamingText?: string | null;
+    /** The content was last written by an external overwrite. */
+    rewritten?: boolean;
     /** Numbered links offered by link hint mode; `null` when not picking. */
     linkHints?: LinkHints | null;
     onSave?: (
@@ -48,6 +51,7 @@
     dimmed = false,
     activeTag = null,
     streamingText = null,
+    rewritten = false,
     linkHints = null,
     onSave,
     onCancelEdit,
@@ -103,6 +107,11 @@
     onExitEdit?.(session);
   }
 
+  let rewrittenTitle = $derived.by(() => {
+    const key = settingsStore.shortcutLabel("showCardHistory", ["card"]);
+    return `Rewritten by an external tool${key ? ` (${key}: history)` : ""}`;
+  });
+
   let hintLabels = $derived(linkHints ? linkHintLabels(linkHints.links.length) : []);
 
   function handleHintClick(e: MouseEvent, url: string) {
@@ -143,6 +152,11 @@
     <span class="card-streaming" title="A Reporter is generating this card">◍ AI generating</span>
   {:else if card.score !== 0}
     <span class="card-score">{card.score}</span>
+  {/if}
+  {#if rewritten && !streaming && !editing}
+    <span class="card-rewritten" role="img" aria-label={rewrittenTitle} title={rewrittenTitle}>
+      <Icon name="history" />
+    </span>
   {/if}
   {#if editing && !streaming && editSession}
     {@const session = editSession}
@@ -249,6 +263,13 @@
     font-weight: 500;
     color: #fff;
     white-space: nowrap;
+  }
+
+  .card-rewritten {
+    float: right;
+    margin: -0.375rem -0.25rem 0 0.5rem;
+    line-height: 1;
+    color: var(--text-muted);
   }
 
   .stream-placeholder {

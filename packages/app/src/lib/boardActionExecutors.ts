@@ -152,6 +152,11 @@ export class BoardActionExecutors {
       case "scoreDown":
         await this.cardScore(-1);
         break;
+      case "showCardHistory": {
+        const { focus: manager, focusedCard } = this.context();
+        if (focusedCard) manager.openActivity(focusedCard.id);
+        break;
+      }
       case "openLink":
         await this.cardOpenLink();
         break;

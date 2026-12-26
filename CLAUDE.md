@@ -104,7 +104,7 @@ Each worktree keeps its own `target/`, so Rust build artifacts do not collide. P
 - `crates/reporter-host/` - Transport-agnostic Reporter host: JSON-RPC dispatch onto `jot-deck-core` and per-Reporter scope. The Tauri layer spawns Reporters and pumps stdio. See `docs/007-reporter-protocol.md`.
 
 ### Frontend (packages/app/src)
-- **Components** (`src/lib/components/`): Deck, Column, Card, CardEditor (CodeMirror 6, optional Vim mode), VirtualList, palettes (Command/Column/Tag/Trash, DeckSwitcher) and dialogs (Settings, Keybindings, Reporters, About)
+- **Components** (`src/lib/components/`): Deck, Column, Card, CardEditor (CodeMirror 6, optional Vim mode), VirtualList, palettes (Command/Column/Tag/Trash/Activity, DeckSwitcher) and dialogs (Settings, Keybindings, Reporters, About)
 - **Types** (`src/lib/types.ts`): TypeScript interfaces mirroring Rust models (Deck, Column, Card)
 - **DB backends** (`src/lib/db/`): `tauri-backend.ts` (Tauri `invoke` into the Rust core) and `web-backend.ts` (used automatically when not running inside Tauri — browser dev, E2E and the web demo), which forwards every call to a Web Worker (`db-worker.ts`) running the official SQLite WASM build. The SQL is in `sqlite-operations.ts`; each write runs as one transaction (`sqlite-executor.ts`). Vitest runs the same code in Node without a Worker
 - **Keybindings** (`src/lib/keybindings.ts`, `keyProcessor.ts`): Vim+Twitter-style keybinding system with focus modes (column/card/edit/command) and user overrides
@@ -115,7 +115,7 @@ Each worktree keeps its own `target/`, so Rust build artifacts do not collide. P
 ### Backend (crates/core)
 - `models.rs` - Data models: Deck, Column, Card, Tag with ULID IDs
 - `db.rs` - SQLite connection setup (file-based or in-memory)
-- `repository/` - CRUD operations for each entity (deck, column, card, tag, setting), plus the deck-scoped `query` (reads) / `write` (writes) layer, `deck_scope` resolution, and the `access` layer (connection policy + every agent operation) shared by the MCP bridge and the Reporter host
+- `repository/` - CRUD operations for each entity (deck, column, card, tag, setting), plus the deck-scoped `query` (reads) / `write` (writes) layer, `deck_scope` resolution, `history` / `restore` (recorded external writes and putting them back from the GUI), and the `access` layer (connection policy + every agent operation) shared by the MCP bridge and the Reporter host
 - `cleanup.rs` - Physical deletion of soft-deleted items after 30 days
 
 ### Tauri Bridge (packages/app/src-tauri)

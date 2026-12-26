@@ -18,6 +18,9 @@ type NonSqlMethod =
   | "startReporter"
   | "stopReporter"
   | "listRunningReporters"
+  | "listActivity"
+  | "restoreChanges"
+  | "applyRestoreSteps"
   | "getDeckSnapshot";
 
 export type OperationName = Exclude<keyof DatabaseBackend, NonSqlMethod>;

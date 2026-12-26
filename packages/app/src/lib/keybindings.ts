@@ -128,6 +128,10 @@ export const DEFAULT_KEYBINDINGS: KeyBinding[] = [
   // Common - Trash
   { sequence: "gt", action: "showTrashPalette", modes: ["column", "card"], description: "Open trash" },
 
+  // Common - Activity (external writes). Lowercase for the card, uppercase for the deck, like r / R.
+  { sequence: "t", action: "showCardHistory", modes: ["card"], description: "Card history (external changes)" },
+  { sequence: "T", action: "showActivity", modes: ["column", "card"], description: "Activity (external changes)" },
+
   // Common - Deck
   { sequence: "R", action: "renameDeck", modes: ["column", "card"], description: "Rename deck" },
   { sequence: "Ctrl+n", action: "newDeck", modes: ["column", "card"], description: "New deck" },
@@ -307,6 +311,30 @@ let activeBindings: KeyBinding[] = DEFAULT_KEYBINDINGS;
 let lookupBindings: KeyBinding[] = DEFAULT_KEYBINDINGS;
 
 /**
+ * Take an untouched default out of every mode where the user has a longer
+ * sequence starting with its key. The first exact match fires, so a default
+ * added later on `t` would otherwise make an existing custom `tt` unreachable.
+ */
+function yieldToCustomSequences(resolved: ResolvedBinding[]): void {
+  const custom = resolved
+    .filter((b) => b.customized)
+    .map((b) => ({ modes: b.modes, keys: b.sequence.match(KEY_TOKEN) ?? [] }));
+  for (const binding of resolved) {
+    if (binding.customized) continue;
+    const keys = binding.sequence.match(KEY_TOKEN) ?? [];
+    binding.modes = binding.modes.filter(
+      (mode) =>
+        !custom.some(
+          (c) =>
+            c.modes.includes(mode) &&
+            c.keys.length > keys.length &&
+            keys.every((key, i) => key === c.keys[i]),
+        ),
+    );
+  }
+}
+
+/**
  * Replace the active bindings with defaults + the given overrides + the user's
  * added bindings. Call this whenever the persisted customization changes.
  */
@@ -319,6 +347,7 @@ export function setKeybindingOverrides(
   const resolved = resolveWithSignatures(overrides, additions)
     .map((b) => ({ ...b, modes: b.modes.filter((m) => !isNativeReserved(b.sequence, m)) }))
     .filter((b) => b.modes.length > 0);
+  yieldToCustomSequences(resolved);
   activeBindings = resolved.map(toKeyBinding);
   lookupBindings = [
     ...resolved.filter((b) => b.customized),

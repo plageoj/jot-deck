@@ -2,6 +2,7 @@
   import { onMount, onDestroy, tick } from "svelte";
   import {
     AboutDialog,
+    ActivityPalette,
     Deck as DeckComponent,
     ColumnPalette,
     CommandPalette,
@@ -438,7 +439,7 @@
   );
 </script>
 
-<main class="app">
+<main class="app" inert={data.restoring}>
   {#if isWebDemo()}
     <DemoBanner />
   {/if}
@@ -511,6 +512,7 @@
       editSession={editSession === releasingEditSession ? null : editSession}
       {editEntry}
       streamingText={data.streamingText}
+      rewrittenContent={data.rewrittenContent}
       linkHints={focus.focusMode === "card" ? focus.linkHints : null}
       onAddCard={async (columnId) => {
         const card = await data.createNewCard(columnId);
@@ -568,6 +570,10 @@
   {/if}
 </main>
 
+{#if data.restoring}
+  <div class="restoring" role="status">Restoring…</div>
+{/if}
+
 {#if focus.activePalette === "deck"}
   <DeckSwitcher
     currentDeck={data.currentDeck}
@@ -612,6 +618,21 @@
       await data.restoreTrashItem(item);
     }}
     onClose={() => focus.closePalette()}
+  />
+{:else if focus.activePalette === "activity"}
+  <ActivityPalette
+    cardId={focus.activityCardId}
+    load={(limit) => data.listActivity(focus.activityCardId, limit)}
+    listReporters={() => data.listReporters()}
+    boardLabel={(id) => data.boardLabel(id)}
+    onRestore={(changeIds, confirmed) =>
+      // Restoring may remove the focused column or card, also after the palette
+      // was closed while it was running.
+      data.restoreChanges(changeIds, confirmed).finally(() => focus.clampToCurrentDeck())}
+    onClose={() => {
+      focus.closePalette();
+      focus.clampToCurrentDeck();
+    }}
   />
 {:else if focus.activePalette === "column"}
   <ColumnPalette
@@ -823,6 +844,27 @@
   .header button:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+
+  /* Appears only when a restore takes noticeably long. */
+  .restoring {
+    position: fixed;
+    bottom: 1rem;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--bg-tertiary);
+    border-radius: 4px;
+    background-color: var(--bg-secondary);
+    color: var(--text);
+    font-size: 0.875rem;
+    animation: restoring-appear 0s 0.3s backwards;
+  }
+
+  @keyframes restoring-appear {
+    from {
+      visibility: hidden;
+    }
   }
 
   .status {

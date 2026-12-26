@@ -829,6 +829,19 @@ describe("ActionDispatcher while the selected deck is not loaded", () => {
   });
 });
 
+describe("ActionDispatcher while a restore is running", () => {
+  it("ignores board keys until it is finished", async () => {
+    const { data, focus } = await threeColumnBoard();
+    const dispatcher = new ActionDispatcher(data, focus);
+    data.restoring = true;
+    dispatcher.handleKeydown(makeKeyEvent({ key: "p", ctrl: true }));
+    expect(focus.activePalette).toBeNull();
+    data.restoring = false;
+    dispatcher.handleKeydown(makeKeyEvent({ key: "p", ctrl: true }));
+    expect(focus.activePalette).toBe("deck");
+  });
+});
+
 describe("ActionDispatcher.handlePaste", () => {
   let data: DeckData;
   let focus: FocusManager;

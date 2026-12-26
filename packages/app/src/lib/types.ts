@@ -94,3 +94,70 @@ export type TrashItem =
       columnName: string;
       deletedAt: string;
     };
+
+/** An external writer (MCP connection or Reporter) as recorded in the history. */
+export interface ChangeAuthor {
+  source: "mcp" | "reporter";
+  /** Bridge connection id for MCP, registration id for a Reporter. */
+  id: string;
+  /** Name the MCP client reported; `null` for Reporters. */
+  label: string | null;
+}
+
+export type ChangeOp =
+  | "append_card"
+  | "patch_card"
+  | "stream_card"
+  | "move_card"
+  | "delete_card"
+  | "create_column"
+  | "update_column"
+  | "move_column";
+
+/** Attributes an external write touched. Which ones are present depends on the
+ * operation; the shapes are listed on `ChangeOp` in crates/core/repository/history.rs. */
+export type ChangeValue = Record<string, string | number | boolean | null>;
+
+/** One recorded external write (008-mcp-server.md). */
+export interface ChangeRecord {
+  id: string;
+  deck_id: string;
+  target_kind: "card" | "column";
+  target_id: string;
+  op: ChangeOp;
+  before: ChangeValue | null;
+  after: ChangeValue | null;
+  author: ChangeAuthor;
+  created_at: string;
+}
+
+export interface ActivityPage {
+  /** Newest first. */
+  changes: ChangeRecord[];
+  /** Id → current card text (shortened) or column name, for everything
+   * `changes` refers to that still exists. */
+  labels: Record<string, string>;
+  has_more: boolean;
+}
+
+/** What became of one change; see `RestoreOutcome` in crates/core/repository/restore.rs. */
+export type RestoreOutcome =
+  | { status: "restored"; placed_at_end: boolean }
+  /** Edited since, or (`current.exposes`) agents could read it again. Pass
+   * `current` back as the confirmation to restore anyway. */
+  | { status: "changed"; current: ChangeValue }
+  | { status: "already_restored" | "locked" | "in_trash" | "column_in_trash" | "unavailable" };
+
+/** One write that undoes or redoes a restore. Opaque: stored and passed back. */
+export type RestoreStep = { kind: string };
+
+export interface RestoreReport {
+  /** One per requested change, newest first. */
+  results: ({ change_id: string } & RestoreOutcome)[];
+  /** Steps that undo what was restored; empty when nothing was. */
+  undo: RestoreStep[];
+}
+
+export type RestoreStepsResult =
+  | { status: "applied"; inverse: RestoreStep[]; skipped: number }
+  | { status: "locked" };

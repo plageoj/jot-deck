@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use jot_deck_core::{
     create_file_db,
-    repository::{card, column, deck, setting, tag, write},
+    repository::{card, column, deck, history, restore, setting, tag, write},
     run_cleanup_batch,
     Card, Column, Connection, Deck, NewCard, NewColumn, NewDeck, SortOrder, Tag,
 };
@@ -233,7 +233,7 @@ fn replace_card_content(
     card::replace_content(&conn, &id, &expected_content, &content).map_err(Into::into)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn acquire_card_lock(
     state: State<AppState>,
     id: String,
@@ -367,12 +367,14 @@ struct DeckSnapshot {
     columns: Vec<Column>,
     cards_by_column: std::collections::HashMap<String, Vec<Card>>,
     tags: Vec<Tag>,
+    /// Cards that carry the "rewritten externally" mark (008-mcp-server.md).
+    rewritten_card_ids: Vec<String>,
 }
 
 /// One round trip for a board (re)load instead of one invoke per column. The
 /// reads share one read transaction, so a concurrent MCP / CLI write cannot
 /// land between them (e.g. a card moved across columns showing up twice).
-#[tauri::command]
+#[tauri::command(async)]
 fn get_deck_snapshot(state: State<AppState>, deck_id: String) -> CommandResult<DeckSnapshot> {
     let guard = get_conn(&state)?;
     // Read-only; dropping it at the end just rolls back.
@@ -385,11 +387,54 @@ fn get_deck_snapshot(state: State<AppState>, deck_id: String) -> CommandResult<D
         .map(|col| Ok((col.id.clone(), card::get_by_column_id(&conn, &col.id)?)))
         .collect::<Result<_, jot_deck_core::JotDeckError>>()?;
     let tags = tag::get_tags_by_deck(&conn, &deck_id)?;
+    let rewritten_card_ids = history::rewritten_card_ids(&conn, &deck_id)?;
     Ok(DeckSnapshot {
         columns,
         cards_by_column,
         tags,
+        rewritten_card_ids,
     })
+}
+
+// ========== Activity Commands ==========
+//
+// Restoring hundreds of changes takes seconds. A plain command runs on the main
+// thread and would freeze the window, so these run on a worker thread
+// (`async`). So do `get_deck_snapshot` and `acquire_card_lock` (lease renewal),
+// which can be called meanwhile and wait for the connection.
+
+/// The newest external writes to a deck, or to one card (008-mcp-server.md).
+#[tauri::command(async)]
+fn list_activity(
+    state: State<AppState>,
+    deck_id: String,
+    card_id: Option<String>,
+    limit: usize,
+) -> CommandResult<history::ActivityPage> {
+    let conn = get_conn(&state)?;
+    history::activity(&conn, &deck_id, card_id.as_deref(), limit).map_err(Into::into)
+}
+
+/// Restore external writes. `confirmed` is the current value the user agreed to
+/// replace, for a single change that was edited since.
+#[tauri::command(async)]
+fn restore_changes(
+    state: State<AppState>,
+    change_ids: Vec<String>,
+    confirmed: Option<serde_json::Value>,
+) -> CommandResult<restore::RestoreReport> {
+    let conn = get_conn(&state)?;
+    restore::restore_changes(&conn, &change_ids, confirmed.as_ref()).map_err(Into::into)
+}
+
+/// Undo or redo a restore.
+#[tauri::command(async)]
+fn apply_restore_steps(
+    state: State<AppState>,
+    steps: Vec<restore::RestoreStep>,
+) -> CommandResult<restore::StepsOutcome> {
+    let conn = get_conn(&state)?;
+    restore::apply_steps(&conn, &steps).map_err(Into::into)
 }
 
 // ========== Tag Commands ==========
@@ -653,6 +698,10 @@ pub fn run() {
             get_deleted_cards,
             // Deck snapshot (board load)
             get_deck_snapshot,
+            // Activity commands
+            list_activity,
+            restore_changes,
+            apply_restore_steps,
             // Tag commands
             get_tags_by_deck,
             get_cards_by_tag,

@@ -242,12 +242,9 @@ fn preceding_id(ordered: &[String], id: &str) -> Value {
 }
 
 /// カードの位置（所属カラム＋直前のカード）。
-fn card_placement(conn: &Connection, card_id: &str) -> Result<Value> {
+pub(super) fn card_placement(conn: &Connection, card_id: &str) -> Result<Value> {
     let c = card::get_by_id(conn, card_id)?;
-    let siblings: Vec<String> = card::get_by_column_id(conn, &c.column_id)?
-        .into_iter()
-        .map(|c| c.id)
-        .collect();
+    let siblings = card::ids_by_column_id(conn, &c.column_id)?;
     Ok(json!({
         "column_id": c.column_id,
         "after_card_id": preceding_id(&siblings, card_id),
@@ -255,7 +252,7 @@ fn card_placement(conn: &Connection, card_id: &str) -> Result<Value> {
 }
 
 /// カラムの位置（直前のカラム）。
-fn column_placement(conn: &Connection, deck_id: &str, column_id: &str) -> Result<Value> {
+pub(super) fn column_placement(conn: &Connection, deck_id: &str, column_id: &str) -> Result<Value> {
     let siblings: Vec<String> = column::get_by_deck_id(conn, deck_id)?
         .into_iter()
         .map(|c| c.id)
@@ -264,7 +261,7 @@ fn column_placement(conn: &Connection, deck_id: &str, column_id: &str) -> Result
 }
 
 /// `update_column` が変えうるカラム属性。
-fn column_attrs(c: &Column) -> Value {
+pub(super) fn column_attrs(c: &Column) -> Value {
     json!({ "name": c.name, "description": c.description, "private": c.private })
 }
 
@@ -282,19 +279,29 @@ pub fn append_card(
     scope: &WriteScope,
     author: &Author,
 ) -> Result<Card> {
-    ensure_column_writable(conn, deck_id, column_id, scope)?;
     ensure_card_length(content)?;
 
     // 冪等キーが既にあれば、その時点のカードを返す（再送＝no-op）。書き込みゲートを
     // 通すので、写像先カードが private カラムへ移動 / 削除済みなら NotFound、write
     // allowlist 外なら Unauthorized になり、境界からアクセス不可な内容を漏らさない。
-    if let Some(key) = idempotency_key {
-        if let Some(existing) = lookup_idempotent(conn, deck_id, key)? {
-            return writable_card(conn, deck_id, &existing, scope);
-        }
+    let replayed = |conn: &Connection| -> Result<Option<Card>> {
+        ensure_column_writable(conn, deck_id, column_id, scope)?;
+        let Some(key) = idempotency_key else {
+            return Ok(None);
+        };
+        lookup_idempotent(conn, deck_id, key)?
+            .map(|existing| writable_card(conn, deck_id, &existing, scope))
+            .transpose()
+    };
+    // 再送と範囲外のカラムは、書き込みロックを取らずに済ませる。作成するときは、ロックを
+    // 待つ間のカラムの非公開化や同じキーの先着に備えて、トランザクション内で確かめ直す。
+    if let Some(existing) = replayed(conn)? {
+        return Ok(existing);
     }
-
     let tx = write_tx(conn)?;
+    if let Some(existing) = replayed(&tx)? {
+        return Ok(existing);
+    }
     let created = card::create(
         &tx,
         NewCard {
@@ -303,20 +310,10 @@ pub fn append_card(
         },
     )?;
     if let Some(key) = idempotency_key {
-        // 同一キーで別プロセスが並行に先着した場合、PK 制約で例外にせず OR IGNORE で
-        // 0 行を検知し、自分が作ったカードを破棄（tx ロールバック）して先着カードを返す
-        // ―― 再送安全の約束を並行下でも保つ。
-        let inserted = tx.execute(
-            "INSERT OR IGNORE INTO idempotency_keys (deck_id, key, card_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+        tx.execute(
+            "INSERT INTO idempotency_keys (deck_id, key, card_id, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![deck_id, key, created.id, Utc::now().to_rfc3339()],
         )?;
-        if inserted == 0 {
-            drop(tx); // 未 commit のまま破棄 → 作成したカードを取り消す
-            let winner = lookup_idempotent(conn, deck_id, key)?.ok_or_else(|| {
-                JotDeckError::Conflict("idempotency race left no resolvable key".to_string())
-            })?;
-            return writable_card(conn, deck_id, &winner, scope);
-        }
     }
     record_change(
         &tx,
@@ -370,8 +367,11 @@ pub fn begin_card_stream(
     holder: &str,
     scope: &WriteScope,
 ) -> Result<Card> {
-    writable_card(conn, deck_id, card_id, scope)?;
-    card::acquire_lock(conn, card_id, holder)
+    let tx = write_tx(conn)?;
+    writable_card(&tx, deck_id, card_id, scope)?;
+    let card = card::acquire_lock(&tx, card_id, holder)?;
+    tx.commit()?;
+    Ok(card)
 }
 
 /// ストリーム終了 ―― 最終テキストを commit しロックを解放する（`card.stream.end`, 007）。
@@ -1662,6 +1662,89 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{path_str}{suffix}"));
         }
+    }
+
+    thread_local! {
+        /// The connection `commit_other_writer` commits.
+        static OTHER_WRITER: std::cell::RefCell<Option<Connection>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Busy handler: the other connection finishes its write while ours waits.
+    fn commit_other_writer(_attempts: i32) -> bool {
+        OTHER_WRITER.with_borrow(|other| {
+            other.as_ref().is_some_and(|conn| !conn.is_autocommit() && conn.execute_batch("COMMIT").is_ok())
+        })
+    }
+
+    /// Run `op(conn, deck, column, card)` while another connection makes the
+    /// column private: that one has written but not committed
+    /// when `op` starts, and commits once `op` has to wait for the write lock.
+    fn while_column_turns_private(op: impl Fn(&Connection, &str, &str, &str) -> Result<Card>) {
+        let path = std::env::temp_dir().join(format!("jot-deck-private-{}.db", ulid::Ulid::generate()));
+        let path_str = path.to_str().unwrap().to_string();
+        let other = crate::db::create_file_db(&path_str).unwrap();
+        let d = deck::create(
+            &other,
+            NewDeck {
+                name: "D".to_string(),
+                sort_order: SortOrder::default(),
+            },
+        )
+        .unwrap();
+        let col = ensure_column(&other, &d.id, "Inbox", "", false, &sc(), &au()).unwrap().column;
+        let card = append_card(&other, &d.id, &col.id, "A", Some("k"), &sc(), &au()).unwrap();
+
+        let mut conn = crate::db::create_file_db(&path_str).unwrap();
+        conn.busy_handler(Some(commit_other_writer)).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        column::update(&other, &col.id, None, None, Some(true)).unwrap();
+        OTHER_WRITER.set(Some(other));
+
+        let result = op(&conn, &d.id, &col.id, &card.id);
+
+        let other = OTHER_WRITER.take().unwrap();
+        assert!(other.is_autocommit(), "the operation waited for the other writer");
+        assert!(
+            matches!(result, Err(JotDeckError::Unauthorized(_) | JotDeckError::NotFound(_))),
+            "{result:?}"
+        );
+        let cards = card::get_by_column_id(&conn, &col.id).unwrap();
+        assert_eq!(cards.len(), 1, "no card was added");
+        assert_eq!(cards[0].locked_by, None);
+        assert!(conn.is_autocommit(), "no transaction left open");
+
+        drop((other, conn));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{path_str}{suffix}"));
+        }
+    }
+
+    #[test]
+    fn append_refuses_a_column_made_private_while_it_waited() {
+        while_column_turns_private(|conn, deck, col, _| {
+            append_card(conn, deck, col, "B", None, &sc(), &au())
+        });
+        while_column_turns_private(|conn, deck, col, _| {
+            append_card(conn, deck, col, "B", Some("new key"), &sc(), &au())
+        });
+    }
+
+    #[test]
+    fn stream_begin_refuses_a_column_made_private_while_it_waited() {
+        while_column_turns_private(|conn, deck, _, card| {
+            begin_card_stream(conn, deck, card, "reporter", &sc())
+        });
+    }
+
+    #[test]
+    fn append_replay_does_not_wait_for_another_writer() {
+        let f = setup();
+        let first = append_card(&f.conn, &f.deck_id, &f.public_col, "K", Some("k"), &sc(), &au()).unwrap();
+        // A replay only reads, so it works even where nothing can be written.
+        f.conn.pragma_update(None, "query_only", true).unwrap();
+        let replay = append_card(&f.conn, &f.deck_id, &f.public_col, "K", Some("k"), &sc(), &au()).unwrap();
+        assert_eq!(replay.id, first.id);
     }
 
     #[test]

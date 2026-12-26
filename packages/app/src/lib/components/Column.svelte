@@ -26,6 +26,9 @@
     /** card_id → in-progress streamed text for cards receiving a Reporter
      * stream (007). Absent keys render normally. */
     streamingText?: Record<string, string>;
+    /** card_id → content left by an external overwrite; a card still showing it
+     * carries a mark. */
+    rewrittenContent?: Record<string, string>;
     /** Numbered link hints shown on one card while picking a link to open. */
     linkHints?: LinkHints | null;
     onAddCard?: () => void;
@@ -78,6 +81,7 @@
     filteredCardIds = null,
     activeTag = null,
     streamingText = {},
+    rewrittenContent = {},
     linkHints = null,
     onAddCard,
     onRenameColumn,
@@ -278,6 +282,7 @@
           {editEntry}
           dimmed={filteredCardIds !== null && !filteredCardIds.has(card.id)}
           streamingText={streamingText[card.id] ?? null}
+          rewritten={rewrittenContent[card.id] === card.content}
           linkHints={linkHints?.cardId === card.id ? linkHints : null}
           {activeTag}
           onSave={onSaveCard}

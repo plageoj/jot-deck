@@ -25,6 +25,12 @@ function rejectReporterWrite(): Promise<never> {
   return Promise.reject(new Error("Reporters are only available in the desktop app."));
 }
 
+// Only external processes are recorded in the change history, and none can
+// reach the browser's database.
+function rejectActivityWrite(): Promise<never> {
+  return Promise.reject(new Error("External changes are only recorded in the desktop app."));
+}
+
 /** Build a backend that answers every SQL operation through `send`. */
 export function createWebBackend(
   send: (command: DatabaseCommand) => Promise<unknown>,
@@ -48,5 +54,8 @@ export function createWebBackend(
     removeReporter: rejectReporterWrite,
     startReporter: rejectReporterWrite,
     stopReporter: rejectReporterWrite,
+    listActivity: async () => ({ changes: [], labels: {}, has_more: false }),
+    restoreChanges: rejectActivityWrite,
+    applyRestoreSteps: rejectActivityWrite,
   };
 }

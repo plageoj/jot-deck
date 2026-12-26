@@ -32,6 +32,21 @@ describe("CommandPalette shortcuts", () => {
     expect(shortcutOf("Keyboard Shortcuts")).toBe("?");
   });
 
+  it("offers Card History only when a card is focused", () => {
+    const { unmount } = render(CommandPalette, {
+      mode: "card",
+      onExecute: () => {},
+      onClose: () => {},
+    });
+    expect(shortcutOf("Card History")).toBe("t");
+    expect(shortcutOf("Activity")).toBe("T");
+    unmount();
+
+    render(CommandPalette, { mode: "column", onExecute: () => {}, onClose: () => {} });
+    expect(screen.queryByText("Card History")).toBeNull();
+    expect(shortcutOf("Activity")).toBe("T");
+  });
+
   it("ignores a binding that only works in another focus", () => {
     setKeybindingOverrides({}, [
       { sequence: "z", action: "renameDeck", modes: ["card"], description: "Rename deck" },

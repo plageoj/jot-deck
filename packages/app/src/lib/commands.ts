@@ -1,3 +1,5 @@
+import type { FocusMode } from "./keybindings";
+
 export interface Command {
   id: string;
   label: string;
@@ -7,6 +9,8 @@ export interface Command {
    */
   fixedShortcut?: string;
   action: string;
+  /** Focus modes the command makes sense in; omitted = always offered. */
+  modes?: FocusMode[];
 }
 
 export const COMMANDS: Command[] = [
@@ -28,6 +32,8 @@ export const COMMANDS: Command[] = [
   { id: "filter-tag", label: "Filter by Tag", action: "openTagFilter" },
   { id: "clear-filter", label: "Clear Tag Filter", action: "clearTagFilter" },
   { id: "trash", label: "Trash", action: "showTrashPalette" },
+  { id: "activity", label: "Activity", action: "showActivity" },
+  { id: "card-history", label: "Card History", action: "showCardHistory", modes: ["card"] },
   { id: "settings", label: "Settings", action: "showSettings" },
   { id: "toggle-theme", label: "Toggle Theme", action: "toggleTheme" },
   { id: "keybindings", label: "Customize Keybindings", action: "showKeybindings" },

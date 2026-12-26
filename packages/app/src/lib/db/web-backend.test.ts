@@ -9,6 +9,12 @@ describe("Web backend reporter surface", () => {
   const backend = createInProcessBackend();
   const config = {} as ReporterConfig;
 
+  it("has an empty activity and nothing to restore", async () => {
+    expect(await backend.listActivity("deck", null, 10)).toEqual({ changes: [], labels: {}, has_more: false });
+    await expect(backend.restoreChanges(["change"])).rejects.toThrow("desktop app");
+    await expect(backend.applyRestoreSteps([])).rejects.toThrow("desktop app");
+  });
+
   it("reports no registered or running reporters", async () => {
     expect(await backend.listReporters()).toEqual([]);
     expect(await backend.listRunningReporters()).toEqual([]);

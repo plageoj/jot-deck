@@ -88,6 +88,12 @@ export class ActionDispatcher {
 
     if (focus.focusMode === "edit") return;
 
+    // The board is about to change; see DeckData.restoring.
+    if (data.restoring) {
+      event.preventDefault();
+      return;
+    }
+
     // Skip if a palette is open (it handles its own keys)
     // Exception: palette triggers (Ctrl+P, Ctrl+Shift+P, F1) must still be processed
     if (focus.focusMode === "command") {
@@ -162,6 +168,7 @@ export class ActionDispatcher {
   handlePaste = (event: ClipboardEvent) => {
     const { focus, data } = this;
     if (
+      data.restoring ||
       focus.focusMode !== "card" ||
       focus.showCheatsheet ||
       focus.showSettings ||
@@ -333,6 +340,7 @@ export class ActionDispatcher {
       action === "toggleTheme" ||
       action === "newDeck" ||
       action === "renameDeck" ||
+      action === "showActivity" ||
       action === "undo" ||
       action === "redo"
     ) {

@@ -33,6 +33,9 @@ export function executeGlobalAction(
     case "showTrashPalette":
       focus.openPalette("trash");
       return true;
+    case "showActivity":
+      focus.openActivity();
+      return true;
     case "newDeck":
       return data.createDeck().then(() => true);
     case "showSettings":

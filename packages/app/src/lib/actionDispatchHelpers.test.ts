@@ -28,6 +28,7 @@ describe("executeGlobalAction", () => {
     ["showColumnPalette", "column"],
     ["openTagFilter", "tag"],
     ["showTrashPalette", "trash"],
+    ["showActivity", "activity"],
   ] as const)("%s opens the %s palette", async (action, palette) => {
     expect(await executeGlobalAction(action, data, focus)).toBe(true);
     expect(focus.activePalette).toBe(palette);

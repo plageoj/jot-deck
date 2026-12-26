@@ -6,7 +6,18 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Deck, Column, Card, Tag, ReporterConfig } from "../types";
+import type {
+  ActivityPage,
+  Card,
+  ChangeValue,
+  Column,
+  Deck,
+  ReporterConfig,
+  RestoreReport,
+  RestoreStep,
+  RestoreStepsResult,
+  Tag,
+} from "../types";
 import type {
   DatabaseBackend,
   CreateDeckParams,
@@ -254,5 +265,25 @@ export class TauriBackend implements DatabaseBackend {
 
   async listRunningReporters(): Promise<string[]> {
     return invoke<string[]>("list_running_reporters");
+  }
+
+  // Activity operations
+  async listActivity(
+    deckId: string,
+    cardId: string | null,
+    limit: number,
+  ): Promise<ActivityPage> {
+    return invoke<ActivityPage>("list_activity", { deckId, cardId, limit });
+  }
+
+  async restoreChanges(
+    changeIds: string[],
+    confirmed?: ChangeValue,
+  ): Promise<RestoreReport> {
+    return invoke<RestoreReport>("restore_changes", { changeIds, confirmed });
+  }
+
+  async applyRestoreSteps(steps: RestoreStep[]): Promise<RestoreStepsResult> {
+    return invoke<RestoreStepsResult>("apply_restore_steps", { steps });
   }
 }
