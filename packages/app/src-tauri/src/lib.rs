@@ -435,8 +435,16 @@ fn set_settings(state: State<AppState>, key: String, value: String) -> CommandRe
 /// ホストに登録しても衝突させない。`JOT_DECK_DECK_ID`
 /// は含めない全 Deck 対象の最小構成とし、対象 Deck を限定したいユーザは「Deck id」を
 /// カンマ区切りで足す（008-mcp-server.md）。
+///
+/// `write_columns` limits writes to those columns via `JOT_DECK_WRITE_COLUMNS`.
+/// It adds no Deck pin: the allowlist alone bounds every write, and a pin would
+/// also cut off reads of the other Decks.
 #[tauri::command]
-fn generate_mcp_config(app: tauri::AppHandle, state: State<AppState>) -> CommandResult<String> {
+fn generate_mcp_config(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    write_columns: Option<Vec<String>>,
+) -> CommandResult<String> {
     let bridge_path = mcp_sidecar_path(app.config()).ok_or_else(|| CommandError {
         message: "Could not resolve the bundled MCP bridge path".to_string(),
     })?;
@@ -448,9 +456,7 @@ fn generate_mcp_config(app: tauri::AppHandle, state: State<AppState>) -> Command
         "mcpServers": {
             server_name: {
                 "command": bridge_path,
-                "env": {
-                    "JOT_DECK_DB_PATH": state.db_path.to_string_lossy(),
-                },
+                "env": mcp_config_env(&state.db_path.to_string_lossy(), write_columns.as_deref())?,
             }
         }
     });
@@ -458,6 +464,24 @@ fn generate_mcp_config(app: tauri::AppHandle, state: State<AppState>) -> Command
     serde_json::to_string_pretty(&config).map_err(|e| CommandError {
         message: format!("Failed to serialize MCP config: {}", e),
     })
+}
+
+/// The snippet's `env`. An empty column list is an error, because the bridge
+/// reads an empty `JOT_DECK_WRITE_COLUMNS` as "no limit".
+fn mcp_config_env(
+    db_path: &str,
+    write_columns: Option<&[String]>,
+) -> CommandResult<serde_json::Value> {
+    let mut env = serde_json::json!({ "JOT_DECK_DB_PATH": db_path });
+    if let Some(columns) = write_columns {
+        if columns.iter().all(|id| id.trim().is_empty()) {
+            return Err(CommandError {
+                message: "Select at least one column to limit writes to.".to_string(),
+            });
+        }
+        env["JOT_DECK_WRITE_COLUMNS"] = columns.join(",").into();
+    }
+    Ok(env)
 }
 
 /// productName を `mcpServers` のキーにする（"Jot Deck Preview" → "jot-deck-preview"）。
@@ -649,13 +673,33 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{mcp_server_name, mcp_sidecar_file_name};
+    use super::{mcp_config_env, mcp_server_name, mcp_sidecar_file_name};
     use std::env::consts::EXE_SUFFIX;
 
     #[test]
     fn mcp_server_name_differs_per_channel() {
         assert_eq!(mcp_server_name("Jot Deck"), "jot-deck");
         assert_eq!(mcp_server_name("Jot Deck Preview"), "jot-deck-preview");
+    }
+
+    #[test]
+    fn mcp_config_env_limits_writes_only_when_columns_are_given() {
+        let json = |v: &str| serde_json::from_str::<serde_json::Value>(v).unwrap();
+        assert_eq!(
+            mcp_config_env("a.db", None).unwrap(),
+            json(r#"{ "JOT_DECK_DB_PATH": "a.db" }"#)
+        );
+        let columns = ["01A".to_string(), "01B".to_string()];
+        assert_eq!(
+            mcp_config_env("a.db", Some(&columns)).unwrap(),
+            json(r#"{ "JOT_DECK_DB_PATH": "a.db", "JOT_DECK_WRITE_COLUMNS": "01A,01B" }"#)
+        );
+    }
+
+    #[test]
+    fn mcp_config_env_rejects_an_empty_column_limit() {
+        assert!(mcp_config_env("a.db", Some(&[])).is_err());
+        assert!(mcp_config_env("a.db", Some(&[" ".to_string()])).is_err());
     }
 
     #[test]

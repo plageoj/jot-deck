@@ -221,8 +221,10 @@ export class TauriBackend implements DatabaseBackend {
   }
 
   // MCP operations
-  async generateMcpConfig(): Promise<string | null> {
-    return invoke<string>("generate_mcp_config");
+  async generateMcpConfig(writeColumnIds?: string[]): Promise<string | null> {
+    return invoke<string>("generate_mcp_config", {
+      writeColumns: writeColumnIds ?? null,
+    });
   }
 
   // Reporter host operations
