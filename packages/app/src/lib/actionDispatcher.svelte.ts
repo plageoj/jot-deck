@@ -117,6 +117,11 @@ export class ActionDispatcher {
     // Cheatsheet trigger: ? or Ctrl+/ (Cmd+/ on macOS)
     if (this.toggleCheatsheetIfTrigger(event)) return;
 
+    // Before the handlers below, so no binding takes over copying an error
+    // message or empty-deck text.
+    const key = normalizeKey(event);
+    if (key && this.isNativeCopy(key)) return;
+
     if (data.deckLoadError || !this.boardAvailable) {
       this.handleDeckNotLoadedKey(event);
       return;
@@ -137,8 +142,7 @@ export class ActionDispatcher {
       return;
     }
 
-    const key = normalizeKey(event);
-    if (!key || this.isNativeCopy(key)) return;
+    if (!key) return;
 
     const result = this.keyProcessor.process(key, focus.focusMode);
     if (result.type === "action") {
