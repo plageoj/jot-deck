@@ -4,7 +4,7 @@
  * Provides a unified interface for database operations,
  * automatically selecting the appropriate backend:
  * - Tauri backend for desktop app
- * - WASM SQLite backend for web/testing
+ * - Web backend (WASM SQLite in a Worker) for the browser
  */
 
 import type { DatabaseBackend } from "./types";
@@ -25,7 +25,7 @@ export function isTauri(): boolean {
  *
  * Automatically detects environment and returns the appropriate backend:
  * - TauriBackend when running in Tauri desktop app
- * - WasmBackend when running in browser (for testing/web)
+ * - The web backend when running in a browser
  */
 export async function getDatabase(): Promise<DatabaseBackend> {
   if (backend) return backend;
@@ -38,10 +38,9 @@ export async function getDatabase(): Promise<DatabaseBackend> {
       backend = new TauriBackend();
     } else {
       console.log("[db] Using WASM SQLite backend");
-      const { WasmBackend } = await import("./wasm-backend");
-      const wasmBackend = new WasmBackend();
-      await wasmBackend.init();
-      backend = wasmBackend;
+      // Imported only here, so the desktop app never loads the Worker or the WASM.
+      const { openWebBackend } = await import("./web-backend");
+      backend = await openWebBackend();
     }
     return backend;
   })();

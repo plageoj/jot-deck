@@ -123,7 +123,7 @@ export interface DatabaseBackend {
   getDeletedCards(deckId: string): Promise<Card[]>;
 
   /** A deck's columns, their cards and its tags in one round trip. Optional:
-   * backends without per-call IPC overhead leave it out and callers compose
+   * backends whose calls are cheap leave it out and callers compose
    * the per-entity reads instead. */
   getDeckSnapshot?(deckId: string): Promise<DeckContents>;
 
@@ -140,8 +140,9 @@ export interface DatabaseBackend {
   /** Generate a paste-ready `mcpServers` config snippet. It reaches every
    * local deck (no `JOT_DECK_DECK_ID` pin → 008-mcp-server.md).
    * Returns null when unavailable (e.g. the browser/WASM backend, which has no
-   * bundled bridge binary or real filesystem paths). */
-  generateMcpConfig(): Promise<string | null>;
+   * bundled bridge binary or real filesystem paths).
+   * `writeColumnIds` limits writes to those columns; reads stay open. */
+  generateMcpConfig(writeColumnIds?: string[]): Promise<string | null>;
 
   // Reporter host operations (007-reporter-protocol.md). Desktop-only: the
   // browser/WASM backend cannot spawn child processes, so reads return empty

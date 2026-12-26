@@ -28,7 +28,7 @@ Notion や Workflowy を「重い」「遅い」と感じるパワーユーザ�
 
 ## 2. 技術スタック
 
-クライアントは Tauri v2（Rust）+ Svelte 5 + SQLite。ブラウザ実行時とテストでは sql.js（WASM）を使う。
+クライアントは Tauri v2（Rust）+ Svelte 5 + SQLite。ブラウザ実行時とフロントエンドのテストでは公式の SQLite WASM（`@sqlite.org/sqlite-wasm`）を使い、ブラウザでは Web Worker の中で動かす。
 
 将来のクラウド機能（§5–7）で使う予定のもの:
 

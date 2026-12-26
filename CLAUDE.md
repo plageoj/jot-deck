@@ -78,7 +78,8 @@ via its `mcpServers` config. In production the bridge ships as a Tauri sidecar
 install side by side on Linux; the Preview main binary is `jot-deck-preview`); the GUI Deck switcher generates a paste-ready config snippet ("Copy MCP
 server config") that sets `JOT_DECK_DB_PATH` to the DB the GUI itself opened (so the Preview
 channel's `com.jot-deck.app.preview` DB is reached too) under a per-channel server name
-(`jot-deck` / `jot-deck-preview`), and can also copy just the deck id ("Deck id").
+(`jot-deck` / `jot-deck-preview`), can limit writes to picked columns (`JOT_DECK_WRITE_COLUMNS`),
+and can also copy just the deck id ("Deck id").
 
 The sidecar is staged by `scripts/build-mcp-sidecar.mjs` (run via `pnpm --filter app
 build:mcp-sidecar`, and automatically from `beforeBuildCommand`). **Run it once before
@@ -105,7 +106,7 @@ Each worktree keeps its own `target/`, so Rust build artifacts do not collide. P
 ### Frontend (packages/app/src)
 - **Components** (`src/lib/components/`): Deck, Column, Card, CardEditor (CodeMirror 6, optional Vim mode), VirtualList, palettes (Command/Column/Tag/Trash, DeckSwitcher) and dialogs (Settings, Keybindings, Reporters, About)
 - **Types** (`src/lib/types.ts`): TypeScript interfaces mirroring Rust models (Deck, Column, Card)
-- **DB backends** (`src/lib/db/`): `tauri-backend.ts` (Tauri `invoke` into the Rust core) and `wasm-backend.ts` (sql.js WASM SQLite, used automatically when not running inside Tauri — browser dev and E2E)
+- **DB backends** (`src/lib/db/`): `tauri-backend.ts` (Tauri `invoke` into the Rust core) and `web-backend.ts` (used automatically when not running inside Tauri — browser dev, E2E and the web demo), which forwards every call to a Web Worker (`db-worker.ts`) running the official SQLite WASM build. The SQL is in `sqlite-operations.ts`; each write runs as one transaction (`sqlite-executor.ts`). Vitest runs the same code in Node without a Worker
 - **Keybindings** (`src/lib/keybindings.ts`, `keyProcessor.ts`): Vim+Twitter-style keybinding system with focus modes (column/card/edit/command) and user overrides
 - **State & actions**: `deckData.svelte.ts` (deck data), `focusManager.svelte.ts` (focus state), `actionDispatcher.svelte.ts` + `boardActionExecutors.ts` (keybinding actions), `cardEditSessions.ts` (edit sessions), `settings.svelte.ts` (settings persisted in the DB)
 - **Undo Stack** (`src/lib/undoStack.ts`): Session-scoped undo/redo of board operations
