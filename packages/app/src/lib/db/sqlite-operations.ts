@@ -669,15 +669,12 @@ export class SqliteOperations implements DatabaseOperations {
   /** Whether nobody but `holder` has used the card since the given version. */
   private isUntouchedDraft(card: Card, holder: string, expectedUpdatedAt: string): boolean {
     if (this.hasLiveLock(card) && card.locked_by !== holder) return false;
+    // Asked first: a score given in the same millisecond has the same version.
+    if (card.score !== 0) return false;
     if (card.updated_at === expectedUpdatedAt) return true;
     // The version also changes when a card above comes or goes. With the lock
     // held all along, a draft that is still blank and unscored was only moved.
-    return (
-      this.hasLiveLock(card) &&
-      !card.deleted_at &&
-      card.content.trim() === "" &&
-      card.score === 0
-    );
+    return this.hasLiveLock(card) && !card.deleted_at && card.content.trim() === "";
   }
 
   restoreCard(id: string): Card {

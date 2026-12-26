@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Card, EditEntry } from "#lib/types.ts";
+  import type { Card, EditEntry, OpenEditor } from "#lib/types.ts";
   import type { EditSession } from "#lib/deckData.svelte.ts";
   import { linkHintLabels, openExternalUrl, type LinkHints } from "#lib/externalLinks.ts";
   import { settingsStore } from "#lib/settings.svelte.ts";
@@ -33,10 +33,7 @@
     onCancelEdit?: (session: EditSession) => Promise<boolean>;
     onStartEdit?: () => void;
     onExitEdit?: (session: EditSession) => void;
-    onRegisterExit?: (
-      session: EditSession,
-      exit: (() => Promise<boolean>) | null,
-    ) => void;
+    onRegisterEditor?: (session: EditSession, editor: OpenEditor | null) => void;
     onFocusCard?: () => void;
     onTagClick?: (tagName: string) => void;
     onTagSuggestions?: (prefix: string) => Promise<{ name: string }[]>;
@@ -57,7 +54,7 @@
     onCancelEdit,
     onStartEdit,
     onExitEdit,
-    onRegisterExit,
+    onRegisterEditor,
     onFocusCard,
     onTagClick,
     onTagSuggestions,
@@ -167,7 +164,7 @@
         onSave={(content, release, cursor) => handleSave(session, content, release, cursor)}
         onCancel={() => handleCancel(session)}
         onExitEdit={() => handleExit(session)}
-        onRegisterExit={(exit) => onRegisterExit?.(session, exit)}
+        onRegisterEditor={(editor) => onRegisterEditor?.(session, editor)}
         {onTagSuggestions}
       />
     {:else}

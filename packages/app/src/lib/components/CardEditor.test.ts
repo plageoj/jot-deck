@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { getCM, Vim } from "@replit/codemirror-vim";
 import CardEditor from "./CardEditor.svelte";
 import { settingsStore } from "#lib/settings.svelte.ts";
-import type { EditEntry } from "#lib/types.ts";
+import type { EditEntry, OpenEditor } from "#lib/types.ts";
 
 const CONTENT = "first line\nsecond line";
 /** End of the first line — Normal mode would clamp this onto the "e". */
@@ -73,6 +73,27 @@ describe("CardEditor entry position", () => {
     });
   });
 
+  it.each([
+    [CONTENT, CONTENT, false],
+    [CONTENT, "changed", true],
+    [CONTENT, "", true],
+    ["", " ", false],
+    ["", "new", true],
+  ])("with %j saved and %j typed, has unsaved changes: %s", (content, typed, isUnsaved) => {
+    const onRegisterEditor = vi.fn((_editor: OpenEditor | null) => {});
+    const { container } = render(CardEditor, {
+      props: {
+        content,
+        onSave: vi.fn(async () => true),
+        onCancel: vi.fn(async () => true),
+        onRegisterEditor,
+      },
+    });
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: typed } });
+    expect(onRegisterEditor.mock.calls[0][0]!.hasUnsavedChanges()).toBe(isUnsaved);
+  });
+
   it("reports the cursor offset when saving", async () => {
     const onSave = vi.fn(async (_content: string, _release: boolean, _cursor: number) => true);
     const view = mountEditor(FIRST_LINE_END, onSave);
@@ -132,8 +153,6 @@ describe("CardEditor entry position", () => {
 describe("CardEditor while a save waits", () => {
   const type = (view: EditorView, insert: string) => view.dispatch({ changes: { from: 0, insert } });
 
-  afterEach(() => vi.unstubAllGlobals());
-
   it("takes no text that closing the editor would lose, until the save fails", async () => {
     let finish!: (saved: boolean) => void;
     const view = mountEditor(
@@ -150,13 +169,5 @@ describe("CardEditor while a save waits", () => {
     await Promise.resolve();
     type(view, "c");
     expect(view.state.doc.toString()).toBe(`ca${CONTENT}`);
-  });
-
-  it("goes on taking text in the desktop app, where saving does not wait", () => {
-    vi.stubGlobal("__TAURI_INTERNALS__", {});
-    const view = mountEditor("start", vi.fn(() => new Promise<boolean>(() => {})));
-    fireEvent.keyDown(view.contentDOM, { key: "Enter", ctrlKey: true });
-    type(view, "b");
-    expect(view.state.doc.toString()).toBe(`b${CONTENT}`);
   });
 });

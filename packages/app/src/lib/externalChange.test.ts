@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Column, Deck } from "#lib/types.ts";
 import type { DatabaseBackend } from "#lib/db/types.ts";
 import { createInProcessBackend } from "./db/__fixtures__/inProcessBackend";
@@ -516,6 +516,9 @@ describe("undo after a column was deleted elsewhere", () => {
 });
 
 it("shows a dismissed new card that stays because another tab scored it", async () => {
+  // All in the same millisecond, so that the version of the card does not change.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => void vi.useRealTimers());
   const created = (await data.createNewCard(columns[2].id))!;
   const session = (await data.startCardEdit(created.id))!;
   await backend.updateCardScore(created.id, 1);

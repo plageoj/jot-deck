@@ -110,6 +110,9 @@ export class DeckData {
    * replaces columns or cards of the board; `isExternal` marks a change that
    * only brings in what happened outside this window. */
   aroundBoardChange: ((change: () => void, isExternal: boolean) => void) | null = null;
+  /** The deck that the URL names, in the browser. Without one, the deck opened
+   * last is shown first. */
+  getRequestedDeckId: (() => string | null) | null = null;
   /** Called when an undo or redo brought a card or column back. */
   onRestored: ((type: "card" | "column", id: string) => void) | null = null;
   /** Cards and columns that this window deletes, until they are off the board. */
@@ -156,11 +159,11 @@ export class DeckData {
         this.isFirstLaunch = neverOpened && first.created;
       }
       if (this.decks.length > 0) {
-        const lastDeckId = this.getLastDeckId();
-        const lastDeck = lastDeckId
-          ? this.decks.find((d) => d.id === lastDeckId)
-          : null;
-        await this.selectDeck(lastDeck ?? this.decks[0]);
+        const requestedId = this.getRequestedDeckId?.() ?? null;
+        const deckId = requestedId ?? this.getLastDeckId();
+        const deck = this.decks.find((d) => d.id === deckId);
+        await this.selectDeck(deck ?? this.decks[0]);
+        if (requestedId && !deck) await this.reportMissingDeck();
       }
     } catch (e) {
       this.deckLoadError = `Failed to load decks: ${e}`;
@@ -192,12 +195,13 @@ export class DeckData {
    * palette). Non-destructive: the fresh deck is prepended to the list and
    * selected, leaving existing decks untouched. This is the only way back to
    * the onboarding content after first launch, since the delete-deck UI is
-   * hidden when a single deck remains.
+   * hidden when a single deck remains. For `mayOpen` see `createDeck`.
    */
-  async restoreOnboardingDeck(): Promise<Deck | null> {
+  async restoreOnboardingDeck(mayOpen?: () => Promise<boolean>): Promise<Deck | null> {
     try {
       const deck = await this.createOnboardingDeck();
       this.addDeck(deck);
+      if (mayOpen && !(await mayOpen())) return deck;
       await this.selectDeck(deck);
       return deck;
     } catch (e) {
@@ -256,6 +260,21 @@ export class DeckData {
     this.saveLastDeckId(deck.id);
     this.clearTagFilter();
     return this.refreshDeck();
+  }
+
+  /** Tell that the deck of a URL does not exist, and another one is shown. */
+  async reportMissingDeck(): Promise<void> {
+    // A database in memory has new decks after each reload, so it is normal there.
+    if (this.isTemporary) return;
+    // A load that completes clears the messages about the previous deck.
+    while (this.deckLoad) await this.deckLoad;
+    if (!this.currentDeck || !this.isDeckLoaded) return;
+    this.error = `The deck at this address was not found. Now showing "${this.currentDeck.name}".`;
+  }
+
+  /** Whether everything is gone after a reload anyway. */
+  get isTemporary(): boolean {
+    return this.db?.isTemporary?.() ?? false;
   }
 
   /** Whether the board shows a committed snapshot of the selected deck. Data
@@ -517,10 +536,13 @@ export class DeckData {
     this.reporterStreams.stop();
   }
 
-  async createDeck(): Promise<Deck | null> {
+  /** `mayOpen` is asked once the deck exists, which can take long. Without its
+   * consent, the deck on screen stays. */
+  async createDeck(mayOpen?: () => Promise<boolean>): Promise<Deck | null> {
     try {
       const deck = await this.db.createDeck({ name: "New Deck" });
       this.addDeck(deck);
+      if (mayOpen && !(await mayOpen())) return deck;
       await this.selectDeck(deck);
       return deck;
     } catch (e) {

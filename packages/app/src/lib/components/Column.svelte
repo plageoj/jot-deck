@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { LinkHints } from "#lib/externalLinks.ts";
-  import { MAX_COLUMN_DESCRIPTION_LENGTH, type Column, type Card, type EditEntry } from "#lib/types.ts";
+  import { MAX_COLUMN_DESCRIPTION_LENGTH, type Column, type Card, type EditEntry, type OpenEditor } from "#lib/types.ts";
   import type { EditSession } from "#lib/deckData.svelte.ts";
   import type { ColumnRenameField } from "#lib/columnRename.ts";
   import CardComponent from "./Card.svelte";
@@ -58,10 +58,7 @@
     onCancelEdit?: (session: EditSession) => Promise<boolean>;
     onStartEdit?: (cardId: string) => void;
     onExitEdit?: (session: EditSession) => void;
-    onRegisterExit?: (
-      session: EditSession,
-      exit: (() => Promise<boolean>) | null,
-    ) => void;
+    onRegisterEditor?: (session: EditSession, editor: OpenEditor | null) => void;
     onFocusColumn?: () => void;
     onFocusCard?: (cardIndex: number) => void;
     onTagClick?: (tagName: string) => void;
@@ -98,7 +95,7 @@
     onCancelEdit,
     onStartEdit,
     onExitEdit,
-    onRegisterExit,
+    onRegisterEditor,
     onFocusColumn,
     onFocusCard,
     onTagClick,
@@ -289,7 +286,7 @@
           {onCancelEdit}
           onStartEdit={() => onStartEdit?.(card.id)}
           {onExitEdit}
-          {onRegisterExit}
+          {onRegisterEditor}
           onFocusCard={onFocusCard ? () => onFocusCard(index) : undefined}
           {onTagClick}
           {onTagSuggestions}

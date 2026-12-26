@@ -77,7 +77,6 @@ test("saves what two tabs write to the same deck and to different ones", async (
   await addCard(first, "still on the first deck");
 
   await Promise.all([first.reload(), second.reload()]);
-  // Both open the deck used last.
   const [{ id: newDeck }, { id: firstDeck }] = await callDatabase(first, "getAllDecks");
   const contents = async (deckId: string) => {
     const [column] = await callDatabase(first, "getColumnsByDeck", deckId);

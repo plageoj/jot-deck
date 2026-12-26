@@ -36,8 +36,6 @@ export function executeGlobalAction(
     case "showActivity":
       focus.openActivity();
       return true;
-    case "newDeck":
-      return data.createDeck().then(() => true);
     case "showSettings":
       focus.showSettings = true;
       return true;

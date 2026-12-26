@@ -54,6 +54,7 @@ export function resetBoardState(): void {
   boardState.moveColumnCalls = [];
   boardState.createDeckCalls = 0;
   localStorage.clear();
+  sessionStorage.clear();
 }
 
 function moveItem<T extends { id: string }>(items: T[], id: string, position: number): T[] {

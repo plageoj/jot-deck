@@ -8,6 +8,10 @@ export type PaletteType = "column" | "deck" | "tag" | "trash" | "activity" | "co
 
 export const FOCUS_STATE_PREFIX = "jot-deck:focus:";
 
+/** Where focus states are kept, the preferred one first. Tabs share the latter.
+ * Functions, because mere access throws when the browser blocks storage. */
+const FOCUS_STORAGES = [() => sessionStorage, () => localStorage];
+
 type PersistedFocusMode = "column" | "card";
 
 type PersistedFocusState = {
@@ -353,9 +357,10 @@ export class FocusManager {
   setCurrentDeck(deckId: string | null) {
     if (this.currentDeckId === deckId) return;
 
-    if (this.currentDeckId) {
-      this.persistCurrent();
-    }
+    // Once another deck is selected, the columns that the indices refer to are
+    // gone. The state was persisted when it last changed.
+    const { currentDeck } = this.data;
+    if (!currentDeck || currentDeck.id === this.currentDeckId) this.persistCurrent();
     this.currentDeckId = deckId;
     this.columnFocusedInstead.clear();
 
@@ -408,7 +413,8 @@ export class FocusManager {
     this.pendingFocusMode = null;
   }
 
-  /** Persist current focus state to localStorage for the active deck. */
+  /** Persist current focus state for the active deck: for this tab, and as the
+   * start for tabs opened later. */
   persistCurrent() {
     if (!this.currentDeckId) return;
     const snapshot: Record<string, number> = { ...this.lastFocusedCardByColumn };
@@ -418,28 +424,37 @@ export class FocusManager {
     }
     // Only persist column / card. Edit and command modes are transient and
     // should not be restored on next launch.
-    const mode: PersistedFocusMode =
-      this.focusMode === "card" ? "card" : "column";
-    try {
-      localStorage.setItem(
-        FOCUS_STATE_PREFIX + this.currentDeckId,
-        JSON.stringify({
-          focusedColumnIndex: this.focusedColumnIndex,
-          lastFocusedCardByColumn: snapshot,
-          focusMode: mode,
-        } satisfies PersistedFocusState),
-      );
-    } catch {
-      // localStorage unavailable — ignore
+    // A palette counts as the mode that it returns to.
+    const focusMode = this.focusMode === "command" ? this.previousFocusMode : this.focusMode;
+    const state = JSON.stringify({
+      focusedColumnIndex: this.focusedColumnIndex,
+      lastFocusedCardByColumn: snapshot,
+      focusMode: focusMode === "card" ? "card" : "column",
+    } satisfies PersistedFocusState);
+    const key = FOCUS_STATE_PREFIX + this.currentDeckId;
+    for (const getStorage of FOCUS_STORAGES) {
+      try {
+        getStorage().setItem(key, state);
+      } catch {
+        // Full or unavailable. What an earlier call stored is out of date, and
+        // would be preferred to what the other storage may have taken.
+        try {
+          getStorage().removeItem(key);
+        } catch {
+          // Unavailable, so there is nothing to read from it either.
+        }
+      }
     }
   }
 
   /** Remove persisted focus state for a deck (e.g., after deck deletion). */
   static clearStateFor(deckId: string) {
-    try {
-      localStorage.removeItem(FOCUS_STATE_PREFIX + deckId);
-    } catch {
-      // ignore
+    for (const getStorage of FOCUS_STORAGES) {
+      try {
+        getStorage().removeItem(FOCUS_STATE_PREFIX + deckId);
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -464,8 +479,16 @@ export class FocusManager {
   }
 
   private loadState(deckId: string): PersistedFocusState | null {
+    for (const getStorage of FOCUS_STORAGES) {
+      const state = this.loadStateFrom(getStorage, deckId);
+      if (state) return state;
+    }
+    return null;
+  }
+
+  private loadStateFrom(getStorage: () => Storage, deckId: string): PersistedFocusState | null {
     try {
-      const raw = localStorage.getItem(FOCUS_STATE_PREFIX + deckId);
+      const raw = getStorage().getItem(FOCUS_STATE_PREFIX + deckId);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as Partial<PersistedFocusState>;
       const focusedColumnIndex =

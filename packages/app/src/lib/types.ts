@@ -35,6 +35,13 @@ export const TAG_PATTERN = String.raw`#([\w\u3040-\u309f\u30a0-\u30ff\u4e00-\u9f
  */
 export type EditEntry = "start" | "end" | number;
 
+/** What the page needs from the open card editor, which owns the unsaved text. */
+export interface OpenEditor {
+  /** Save and close. False if saving failed. */
+  exit: () => Promise<boolean>;
+  hasUnsavedChanges: () => boolean;
+}
+
 export interface Tag {
   id: string;
   name: string;

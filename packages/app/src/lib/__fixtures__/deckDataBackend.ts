@@ -72,6 +72,7 @@ export function resetDeckState(): void {
   deckState.reporterCalls = [];
   deckState.settingsWrites = [];
   localStorage.clear();
+  sessionStorage.clear();
 }
 
 /** Seeds a single loaded deck: `deck-1` with an empty `col-active`. */

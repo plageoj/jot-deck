@@ -15,6 +15,7 @@ const focusKey = (deckId: string) => FOCUS_STATE_PREFIX + deckId;
 describe("FocusManager persistence", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     resetBoardState();
   });
 
@@ -251,6 +252,90 @@ describe("FocusManager persistence", () => {
     expect(localStorage.getItem(focusKey("doomed"))).toBeNull();
   });
 
+  it("prefers the state of this tab over the one that other tabs share", () => {
+    const save = (storage: Storage, focusedColumnIndex: number) =>
+      storage.setItem(focusKey("deck-A"), JSON.stringify({ focusedColumnIndex }));
+    save(localStorage, 1);
+    const inNewTab = new FocusManager(new DeckData());
+    inNewTab.setCurrentDeck("deck-A");
+    expect(inNewTab.focusedColumnIndex).toBe(1);
+
+    save(sessionStorage, 2);
+    const afterReload = new FocusManager(new DeckData());
+    afterReload.setCurrentDeck("deck-A");
+    expect(afterReload.focusedColumnIndex).toBe(2);
+
+    afterReload.focusedColumnIndex = 3;
+    afterReload.persistCurrent();
+    for (const storage of [sessionStorage, localStorage]) {
+      expect(JSON.parse(storage.getItem(focusKey("deck-A"))!).focusedColumnIndex).toBe(3);
+    }
+    FocusManager.clearStateFor("deck-A");
+    for (const storage of [sessionStorage, localStorage]) {
+      expect(storage.getItem(focusKey("deck-A"))).toBeNull();
+    }
+  });
+
+  it("does not restore an outdated state of a tab whose storage is full", () => {
+    const focus = new FocusManager(new DeckData());
+    focus.setCurrentDeck("deck-A");
+    focus.persistCurrent();
+    const setItem = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (this === sessionStorage) throw new DOMException("full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    focus.focusedColumnIndex = 3;
+    focus.persistCurrent();
+    spy.mockRestore();
+    const afterReload = new FocusManager(new DeckData());
+    afterReload.setCurrentDeck("deck-A");
+    expect(afterReload.focusedColumnIndex).toBe(3);
+  });
+
+  it("works without storage", () => {
+    const blocked = () => {
+      throw new DOMException("denied", "SecurityError");
+    };
+    const spies = (["getItem", "setItem", "removeItem"] as const).map((method) =>
+      vi.spyOn(Storage.prototype, method).mockImplementation(blocked),
+    );
+    const focus = new FocusManager(new DeckData());
+    focus.setCurrentDeck("deck-A");
+    focus.persistCurrent();
+    FocusManager.clearStateFor("deck-A");
+    expect(focus.focusedColumnIndex).toBe(0);
+    for (const spy of spies) spy.mockRestore();
+  });
+
+  it("keeps the focused card when the deck is switched, which empties the board first", async () => {
+    boardState.decks = [makeDeck("deck-1"), makeDeck("deck-2")];
+    boardState.columns = [makeColumn("col-x", "deck-1")];
+    boardState.cardsByColumn = new Map([
+      ["col-x", ["c1", "c2", "c3"].map((id) => makeCard(id, "col-x"))],
+    ]);
+    const data = new DeckData();
+    await data.init();
+    const focus = new FocusManager(data);
+    focus.setCurrentDeck("deck-1");
+    focus.handleFocusCard(0, 1);
+    // An open palette stands for the mode it returns to.
+    focus.openPalette("deck");
+    focus.persistCurrent();
+
+    void data.selectDeck(data.decks[1]);
+    focus.setCurrentDeck("deck-2");
+    await data.selectDeck(data.decks[0]);
+    focus.setCurrentDeck("deck-1");
+    focus.clampToLoadedDeck();
+    expect(focus.focusMode).toBe("card");
+    expect(focus.focusedCardIndex).toBe(1);
+  });
+
   it("ignores corrupted saved state", () => {
     localStorage.setItem(focusKey("bad"), "{ not json");
     const data = new DeckData();
@@ -268,6 +353,7 @@ describe("FocusManager rapid deck switch race condition", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     resetBoardState();
   });
 
@@ -315,6 +401,7 @@ describe("FocusManager rapid deck switch race condition", () => {
 describe("FocusManager focus helpers", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     resetBoardState();
   });
 
