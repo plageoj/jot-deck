@@ -14,6 +14,7 @@ import { ReporterStreamController } from "./reporterStream";
 import { ExternalChangeEvents } from "./externalChangeEvents";
 import { CardEditSessions, type EditSession } from "./cardEditSessions";
 import type { ColumnRenameChanges } from "./columnRename";
+import { describeBinding } from "./keybindings";
 
 export type { EditSession };
 
@@ -122,6 +123,7 @@ export class DeckData {
    */
   private async createOnboardingDeck(): Promise<Deck> {
     const deck = await this.db.createDeck({ name: "Getting Started" });
+    const key = (sequence: string) => `\`${describeBinding({ sequence })}\``;
 
     const col1 = await this.db.createColumn({
       deck_id: deck.id,
@@ -150,7 +152,7 @@ export class DeckData {
     await this.db.createCard({
       column_id: col2.id,
       content:
-        "`h` / `l` — Move between columns\n`j` / `k` — Move between cards\n`i` or `Enter` — Edit a card\n`Ctrl+Enter` — Save & exit edit\n`Esc` — Discard & exit edit",
+        `\`h\` / \`l\` — Move between columns\n\`j\` / \`k\` — Move between cards\n\`i\` or \`Enter\` — Edit a card\n${key("Ctrl+Enter")} — Save & exit edit\n\`Esc\` — Discard & exit edit`,
     });
     await this.db.createCard({
       column_id: col2.id,
@@ -160,7 +162,7 @@ export class DeckData {
     await this.db.createCard({
       column_id: col2.id,
       content:
-        "`Ctrl+P` — Switch deck\n`Ctrl+Shift+P` — Command palette\n`g n` — Switch column\n`/` — Filter by tag",
+        `${key("Ctrl+P")} — Switch deck\n${key("Ctrl+Shift+P")} — Command palette\n\`g n\` — Switch column\n\`/\` — Filter by tag`,
     });
 
     await this.db.createCard({
@@ -171,7 +173,7 @@ export class DeckData {
     await this.db.createCard({
       column_id: col3.id,
       content:
-        "While editing, just type like a normal text editor.\n\n`Ctrl+Enter` saves and `Esc` discards — then navigate cards with `j` / `k`.\n\nPrefer Vim? Enable **Vim mode** in Settings.",
+        `While editing, just type like a normal text editor.\n\n${key("Ctrl+Enter")} saves and \`Esc\` discards — then navigate cards with \`j\` / \`k\`.\n\nPrefer Vim? Enable **Vim mode** in Settings.`,
     });
     await this.db.createCard({
       column_id: col3.id,

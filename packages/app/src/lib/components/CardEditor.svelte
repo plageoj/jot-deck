@@ -13,6 +13,7 @@
     type CompletionResult,
   } from "@codemirror/autocomplete";
   import { TAG_PATTERN, type EditEntry } from "#lib/types.ts";
+  import { isMac } from "#lib/platform.ts";
   import { settingsStore } from "#lib/settings.svelte.ts";
 
   interface Props {
@@ -125,14 +126,15 @@
       });
     }
 
+    const saveKeys = isMac() ? ["Ctrl-Enter", "Cmd-Enter"] : ["Ctrl-Enter"];
     const customKeymap = keymap.of([
-      {
-        key: "Ctrl-Enter",
+      ...saveKeys.map((key) => ({
+        key,
         run: () => {
           void saveAndExit();
           return true;
         },
-      },
+      })),
       // Without Vim, give users a non-mode keymap to leave the editor.
       // Escape discards the in-progress edit (matches `:q` semantics);
       // Ctrl-Enter above is the explicit save path.
@@ -268,7 +270,7 @@
               }
             }
             // Keep editing on blur - don't auto-save (Twitter-like behavior)
-            // User must explicitly save with :w, :wq, or Ctrl+Enter
+            // User must explicitly save with :w, :wq, or Ctrl+Enter (Cmd+Enter on macOS)
           },
         }),
       ],

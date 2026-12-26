@@ -82,6 +82,39 @@ describe("CardEditor entry position", () => {
     expect(onSave).toHaveBeenCalledWith(CONTENT, true, FIRST_LINE_END);
   });
 
+  describe("Cmd+Enter", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    async function pressCmdEnter(platform: string, prepare = (_view: EditorView) => {}) {
+      vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+      const onSave = vi.fn(async (_content: string, _release: boolean, _cursor: number) => true);
+      const view = mountEditor("start", onSave);
+      prepare(view);
+      await fireEvent.keyDown(view.contentDOM, { key: "Enter", metaKey: true });
+      return onSave;
+    }
+
+    it("saves and exits on macOS", async () => {
+      expect(await pressCmdEnter("MacIntel")).toHaveBeenCalledWith(CONTENT, true, 0);
+    });
+
+    it("saves and exits on macOS from Vim's Insert and Normal modes", async () => {
+      settingsStore.state.vimEnabled = true;
+      expect(await pressCmdEnter("MacIntel")).toHaveBeenCalledWith(CONTENT, true, 0);
+      const onSave = await pressCmdEnter("MacIntel", (view) => {
+        const cm = getCM(view);
+        if (!cm) throw new Error("Vim is not attached");
+        Vim.handleKey(cm, "<Esc>", "user");
+        expect(cm.state.vim?.insertMode).toBe(false);
+      });
+      expect(onSave).toHaveBeenCalledWith(CONTENT, true, 0);
+    });
+
+    it("does not save with the Win key", async () => {
+      expect(await pressCmdEnter("Win32")).not.toHaveBeenCalled();
+    });
+  });
+
   it("reports the cursor offset when saving with `:w`", () => {
     settingsStore.state.vimEnabled = true;
     const onSave = vi.fn(async (_content: string, _release: boolean, _cursor: number) => true);
