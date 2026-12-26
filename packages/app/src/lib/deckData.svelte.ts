@@ -532,6 +532,21 @@ export class DeckData {
   // Like the Reporter operations, these reject instead of setting
   // `this.error`, so the palette can show failures itself.
 
+  /** A restore, or its undo / redo, is running. Large ones take seconds, during
+   * which the board takes no input: it would act on a board about to change,
+   * and most commands would wait for the database on the main thread. */
+  restoring = $state(false);
+
+  private async whileRestoring<T>(task: () => Promise<T>): Promise<T> {
+    if (this.restoring) throw new Error("Another restore is still running.");
+    this.restoring = true;
+    try {
+      return await task();
+    } finally {
+      this.restoring = false;
+    }
+  }
+
   /** The newest external writes to the current deck, or to one card. */
   async listActivity(cardId: string | null, limit: number): Promise<ActivityPage> {
     if (!this.currentDeck) return { changes: [], labels: {}, has_more: false };
@@ -540,7 +555,11 @@ export class DeckData {
 
   /** Restore external writes as one undoable operation. `confirmed` is the
    * current value the user agreed to replace, for a change edited since. */
-  async restoreChanges(
+  restoreChanges(changeIds: string[], confirmed?: ChangeValue): Promise<RestoreReport> {
+    return this.whileRestoring(() => this.restoreChangesImpl(changeIds, confirmed));
+  }
+
+  private async restoreChangesImpl(
     changeIds: string[],
     confirmed?: ChangeValue,
   ): Promise<RestoreReport> {
@@ -550,7 +569,7 @@ export class DeckData {
       // Undo and redo are the same operation: applying the steps yields the
       // ones that revert it.
       let steps = report.undo;
-      const toggle = async () => {
+      const applySteps = async () => {
         const result = await this.db.applyRestoreSteps(steps);
         if (result.status === "locked") throw new Error(CARD_OCCUPIED_MESSAGE);
         await this.refreshDeck();
@@ -564,6 +583,7 @@ export class DeckData {
           this.error = `${result.skipped} of the restored changes were left as they are because the items were changed or deleted since.`;
         }
       };
+      const toggle = () => this.whileRestoring(applySteps);
       this.history.push({ undo: toggle, redo: toggle }, generation);
       await this.refreshDeck();
     }

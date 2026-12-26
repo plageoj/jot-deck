@@ -42,13 +42,14 @@ const report = (outcomes: Record<string, RestoreOutcome>): RestoreReport => ({
 const restored: RestoreOutcome = { status: "restored", placed_at_end: false };
 
 function setup(
-  page: ActivityPage | Error,
+  page: ActivityPage | Error | ((limit: number) => ActivityPage),
   onRestore = vi.fn(
     async (_ids: string[], _confirmed?: ChangeValue): Promise<RestoreReport> => report({}),
   ),
 ) {
-  const load = vi.fn(async (_limit: number) => {
+  const load = vi.fn(async (limit: number) => {
     if (page instanceof Error) throw page;
+    if (typeof page === "function") return page(limit);
     return page;
   });
   const { container } = render(ActivityPalette, {
@@ -169,6 +170,76 @@ describe("ActivityPalette", () => {
     expect(pane.scrollTop).toBe(80);
     await press("PageUp");
     expect(pane.scrollTop).toBe(0);
+  });
+
+  it("scrolls the pane back up for new content and keeps the keyboard in the palette", async () => {
+    const onRestore = vi.fn(async () =>
+      report({ a: { status: "changed", current: { content: "mine" } } }),
+    );
+    const { rows, press, pane, container } = setup(grouped, onRestore);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    const paneElement = container.querySelector<HTMLElement>(".palette-detail")!;
+    paneElement.scrollTop = 50;
+    await press("ArrowDown");
+    await press("ArrowDown");
+    expect(paneElement.scrollTop).toBe(0);
+
+    paneElement.scrollTop = 50;
+    const button = screen.getByRole("button", { name: /^Restore/, hidden: true });
+    button.focus();
+    await fireEvent.click(button);
+    await waitFor(() => expect(pane()).toContain("Changed since this write"));
+    expect(paneElement.scrollTop).toBe(0);
+    expect(document.activeElement).toBe(container.querySelector(".palette-input"));
+
+    // The confirmed value was no longer the current one.
+    await press("Enter");
+    await waitFor(() => expect(pane()).toContain("Changed again just now"));
+  });
+
+  it("shows that a restore is running and ignores a second one", async () => {
+    let finish = (_report: RestoreReport) => {};
+    const onRestore = vi.fn(() => new Promise<RestoreReport>((resolve) => (finish = resolve)));
+    const { rows, press, pane } = setup(grouped, onRestore);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    await press("Enter");
+    expect(pane()).toContain("Working…");
+    await press("ArrowDown");
+    await press("Enter");
+    expect(onRestore).toHaveBeenCalledTimes(1);
+    finish(report({ b: restored, a: restored }));
+    await waitFor(() => expect(pane()).toContain("Restored."));
+  });
+
+  it("loads the rest of a cut-off group before offering to restore it", async () => {
+    const other = { author: { source: "mcp" as const, id: "conn-2", label: "Other" } };
+    const older = [patch("d", 4), patch("c", 3), patch("b", 2), patch("a", 1, other)];
+    const { rows, press, pane, onRestore } = setup((limit) =>
+      limit === 500
+        ? { ...grouped, changes: older.slice(0, 2), has_more: true }
+        : // Something was written meanwhile; it must not move the selection.
+          { ...grouped, changes: [patch("new", 5), ...older] },
+    );
+    await waitFor(() => expect(rows()[0]).toContain("Claude Code · 2+ changes"));
+    expect(pane()).toContain("may not be loaded yet");
+
+    await press("Enter");
+    await waitFor(() => expect(rows()[0]).toContain("Claude Code · 3 changes"));
+    expect(onRestore).not.toHaveBeenCalled();
+    await press("Enter");
+    expect(onRestore).toHaveBeenCalledWith(["d", "c", "b"], undefined);
+  });
+
+  it("stops loading a cut-off group when that fails", async () => {
+    const { press, pane, onRestore, load } = setup((limit) => {
+      if (limit > 500) throw new Error("nope");
+      return { ...grouped, has_more: true };
+    });
+    await waitFor(() => expect(pane()).toContain("may not be loaded yet"));
+    await press("Enter");
+    await waitFor(() => expect(pane()).toContain("Failed to load the activity: nope"));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(onRestore).not.toHaveBeenCalled();
   });
 
   it("loads older changes on request", async () => {

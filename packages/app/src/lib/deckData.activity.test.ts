@@ -99,6 +99,23 @@ describe("DeckData activity", () => {
     expect(data.history.canRedo).toBe(true);
   });
 
+  it("runs one restore at a time, undo included", async () => {
+    let finish = (_report: unknown) => {};
+    restoreChanges.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const first = data.restoreChanges(["c1"]);
+    expect(data.restoring).toBe(true);
+    await expect(data.restoreChanges(["c2"])).rejects.toThrow("still running");
+    finish({ results: [], undo: [step("undo")] });
+    await first;
+    expect(data.restoring).toBe(false);
+
+    applyRestoreSteps.mockRejectedValueOnce(new Error("db"));
+    const undo = data.history.undo();
+    expect(data.restoring).toBe(true);
+    await expect(undo).rejects.toThrow("db");
+    expect(data.restoring).toBe(false);
+  });
+
   it("names cards and columns on the board", () => {
     expect(data.boardLabel("card-1")).toBe("text");
     expect(data.boardLabel("col-active")).toBe("col-active-name");

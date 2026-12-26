@@ -4,8 +4,8 @@ import { waitForAppLoad } from "./e2e-helpers";
 // The Activity view only has content in the desktop app, so this fakes the
 // Tauri commands it needs. What a restore does to the database is covered by
 // the tests in crates/core/repository/restore.rs.
-async function fakeDesktop(page: Page) {
-  await page.addInitScript(() => {
+async function fakeDesktop(page: Page, { agentText = "Agent's text", userText = "My own later edit", restoreMs = 0 } = {}) {
+  await page.addInitScript(({ agentText, userText, restoreMs }) => {
     const now = "2026-01-01T00:00:00Z";
     const deck = { id: "d", name: "Work", sort_order: "created_desc", created_at: now, updated_at: now };
     const column = {
@@ -18,7 +18,7 @@ async function fakeDesktop(page: Page) {
     });
     const cards = [
       card("a", "Plan\n- ship on Friday\n- tell the team", 0),
-      card("b", "My own later edit", 1),
+      card("b", userText, 1),
     ];
     const change = (id: string, target_id: string, before: string, after: string) => ({
       id, deck_id: "d", target_kind: "card", target_id, op: "patch_card",
@@ -27,9 +27,11 @@ async function fakeDesktop(page: Page) {
     });
     const changes = [
       change("change-a", "a", "Plan\n- ship on Monday\n- tell the team", cards[0].content),
-      change("change-b", "b", "Original text", "Agent's text"),
+      change("change-b", "b", "Original text", agentText),
     ];
-    const restore = ({ changeIds, confirmed }: { changeIds: string[]; confirmed?: object }) => {
+    type RestoreArgs = { changeIds: string[]; confirmed?: object };
+    const restore = async ({ changeIds, confirmed }: RestoreArgs) => {
+      await new Promise((resolve) => setTimeout(resolve, restoreMs));
       const results = changeIds.map((change_id) => {
         const target = change_id === "change-a" ? cards[0] : cards[1];
         const { before, after } = changes.find((c) => c.id === change_id)!;
@@ -64,12 +66,12 @@ async function fakeDesktop(page: Page) {
     let callbackId = 0;
     Object.assign(globalThis, {
       __TAURI_INTERNALS__: {
-        invoke: async (command: string, args: never) => commands[command]?.(args) ?? null,
+        invoke: async (command: string, args: never) => (await commands[command]?.(args)) ?? null,
         transformCallback: () => ++callbackId,
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       },
     });
-  });
+  }, { agentText, userText, restoreMs });
 }
 
 test.describe("Activity", () => {
@@ -100,6 +102,60 @@ test.describe("Activity", () => {
     await expect(dialog).toHaveCount(0);
     await page.keyboard.press("j");
     await expect(page.locator(".card.focused")).toHaveCount(1);
+  });
+
+  test("brings the overwrite confirmation into view after a long diff", async ({ page }) => {
+    const lines = (name: string) =>
+      Array.from({ length: 200 }, (_, i) => `${name} line ${i}`).join("\n");
+    await fakeDesktop(page, { agentText: lines("agent"), userText: lines("my") });
+    await waitForAppLoad(page);
+    await page.keyboard.press("Shift+T");
+    const dialog = page.getByRole("dialog", { name: "Activity" });
+    const pane = dialog.locator(".palette-detail");
+    await expect(dialog.locator(".palette-item")).toHaveCount(3);
+
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(pane).toContainText("agent line 199");
+    await page.keyboard.press("PageDown");
+    await expect.poll(() => pane.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("alert")).toBeInViewport();
+    await expect(page.locator(".card").nth(1)).toContainText("my line 0");
+  });
+
+  test("keeps the keyboard working after a restore by mouse", async ({ page }) => {
+    await fakeDesktop(page);
+    await waitForAppLoad(page);
+    await page.keyboard.press("Shift+T");
+    const dialog = page.getByRole("dialog", { name: "Activity" });
+    const input = dialog.locator(".palette-input");
+    await dialog.locator(".palette-item").nth(2).click();
+
+    await dialog.getByRole("button", { name: /^Restore ⏎/ }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(input).toBeFocused();
+    await dialog.getByRole("button", { name: "Restore anyway" }).click();
+    await expect(page.locator(".card").nth(1)).toContainText("Original text");
+    await expect(input).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("ignores the board and a second restore while one is running", async ({ page }) => {
+    await fakeDesktop(page, { restoreMs: 1500 });
+    await waitForAppLoad(page);
+    await page.keyboard.press("Shift+T");
+    const dialog = page.getByRole("dialog", { name: "Activity" });
+    await expect(dialog.locator(".palette-item")).toHaveCount(3);
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByRole("button", { name: "Working…" })).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Restoring…")).toBeVisible();
+    await expect(dialog.locator(".palette-detail")).toContainText("Restored 1 of 2.");
+    await expect(page.getByText("Restoring…")).toHaveCount(0);
+    await expect(dialog.locator(".palette-input")).toBeFocused();
   });
 
   test("t lists only the focused card's history", async ({ page }) => {

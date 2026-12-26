@@ -43,7 +43,8 @@
 
   type ActivityItem = PaletteItem &
     (
-      | { kind: "group"; group: ChangeGroup }
+      /** `partial`: older changes of the group may not be loaded yet. */
+      | { kind: "group"; group: ChangeGroup; partial: boolean }
       | { kind: "change"; change: ChangeRecord; grouped: boolean }
       | { kind: "more" }
     );
@@ -55,7 +56,12 @@
   let error = $state<string | null>(null);
   /** What restoring each change came to, while the palette is open. */
   let outcomes = $state<Record<string, RestoreOutcome>>({});
-  let busy = false;
+  let busy = $state(false);
+  /** Bumped after each run, when the pane shows its result. */
+  let runs = $state(0);
+  /** The confirmed value had changed again, so the question is asked anew. */
+  let askedAgain = $state(false);
+  let palette = $state<{ focusInput: () => void } | null>(null);
 
   const label = (id: string) => page?.labels[id] ?? boardLabel(id);
   const nameOf = (change: ChangeRecord) => authorName(change.author, reporterNames);
@@ -63,7 +69,9 @@
   let items = $derived.by<ActivityItem[]>(() => {
     if (!page) return [];
     const list: ActivityItem[] = [];
-    for (const group of groupChanges(page.changes)) {
+    const groups = groupChanges(page.changes);
+    for (const group of groups) {
+      const partial = page.has_more && group === groups.at(-1);
       const [newest] = group.changes;
       const grouped = group.changes.length > 1;
       if (grouped) {
@@ -71,8 +79,9 @@
           kind: "group",
           // Loading older changes can only extend a group at its old end.
           id: `group:${newest.id}`,
-          label: `${nameOf(newest)} · ${group.changes.length} changes`,
+          label: `${nameOf(newest)} · ${group.changes.length}${partial ? "+" : ""} changes`,
           group,
+          partial,
         });
       }
       for (const change of group.changes) {
@@ -103,12 +112,29 @@
     return typeof message === "string" ? message : String(e);
   }
 
-  async function reload() {
+  async function reload(): Promise<boolean> {
     error = null;
     try {
-      page = await load(limit);
+      const loaded = await load(limit);
+      // Leave out what was written since the palette opened: new rows on top
+      // would move the selection to an item the user did not pick.
+      const newest = page?.changes[0]?.id;
+      const start = loaded.changes.findIndex((change) => change.id === newest);
+      page = start > 0 ? { ...loaded, changes: loaded.changes.slice(start) } : loaded;
+      return true;
     } catch (e) {
       error = `Failed to load the activity: ${messageOf(e)}`;
+      return false;
+    }
+  }
+
+  /** Load the rest of the oldest loaded group. */
+  async function completeGroup(groupId: string) {
+    const isPartial = () =>
+      items.some((item) => item.kind === "group" && item.id === groupId && item.partial);
+    while (isPartial()) {
+      limit *= 2;
+      if (!(await reload())) return;
     }
   }
 
@@ -127,10 +153,17 @@
   async function run(item: ActivityItem) {
     if (busy) return;
     busy = true;
+    askedAgain = false;
+    // A clicked button is disabled or replaced below and would drop the focus.
+    palette?.focusInput();
     try {
       if (item.kind === "more") {
         limit += PAGE_SIZE;
         await reload();
+        return;
+      }
+      if (item.kind === "group" && item.partial) {
+        await completeGroup(item.id);
         return;
       }
       error = null;
@@ -143,10 +176,13 @@
         confirmed,
       );
       for (const { change_id, ...outcome } of report.results) outcomes[change_id] = outcome;
+      askedAgain =
+        confirmed !== undefined && report.results.some((r) => r.status === "changed");
     } catch (e) {
       error = `Failed to restore: ${messageOf(e)}`;
     } finally {
       busy = false;
+      runs++;
     }
   }
 
@@ -164,6 +200,7 @@
 </script>
 
 <PaletteDialog
+  bind:this={palette}
   {items}
   label={cardId ? "Card history" : "Activity"}
   placeholder={cardId ? "Search this card's external changes..." : "Search external changes..."}
@@ -173,6 +210,7 @@
   {onClose}
   renderItem={row}
   {detail}
+  detailVersion={runs}
 />
 
 {#snippet desktopOnly()}
@@ -217,7 +255,9 @@
 {/snippet}
 
 {#snippet action(item: ActivityItem, text: string)}
-  <button type="button" class="action" onclick={() => run(item)}>{text} <kbd>⏎</kbd></button>
+  <button type="button" class="action" disabled={busy} onclick={() => run(item)}>
+    {#if busy}Working…{:else}{text} <kbd>⏎</kbd>{/if}
+  </button>
 {/snippet}
 
 {#snippet detail(item: ActivityItem)}
@@ -236,7 +276,12 @@
         <li>{count} × {verb}</li>
       {/each}
     </ul>
-    {#if tried.length > 0}
+    {#if item.partial}
+      <p class="notice">
+        Older changes of this group may not be loaded yet. Load all of them to restore the group.
+      </p>
+      {@render action(item, "Load the whole group")}
+    {:else if tried.length > 0}
       {@const skipped = tried.filter((c) => outcomes[c.id].status !== "restored")}
       <p class="notice" role="status">
         Restored {tried.length - skipped.length} of {changes.length}.
@@ -251,13 +296,14 @@
           </li>
         {/each}
       </ul>
+      {@render action(item, "Restore all")}
     {:else}
       <p class="muted">
         Restores all {changes.length} changes, newest first. Items changed since are skipped and listed
         here.
       </p>
+      {@render action(item, "Restore all")}
     {/if}
-    {@render action(item, "Restore all")}
   {:else if item.kind === "change"}
     {@const { change } = item}
     {@const outcome = outcomes[change.id]}
@@ -265,7 +311,7 @@
     <p class="muted">{nameOf(change)} · {localTime(change.created_at)}</p>
     {#if outcome?.status === "changed"}
       <p class="notice" role="alert">
-        Changed since this write. Restoring replaces the current value as shown:
+        {askedAgain ? "Changed again just now." : "Changed since this write."} Restoring replaces the current value as shown:
       </p>
       {@render diff(restoreDiff(change, outcome.current, label))}
       {@render action(item, "Restore anyway")}
@@ -396,6 +442,11 @@
   .action:focus {
     outline: none;
     border-color: var(--input-border-focus);
+  }
+
+  .action:disabled {
+    opacity: 0.6;
+    cursor: default;
   }
 
   a {

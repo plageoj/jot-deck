@@ -35,6 +35,9 @@
     /** Pane beside the list about the selected item; widens the palette. A click
      * on a row then only selects it, and PageUp / PageDown scroll the pane. */
     detail?: Snippet<[T]>;
+    /** Change it when the pane shows something new about the same item, so that
+     * the pane scrolls back to the top. */
+    detailVersion?: unknown;
   }
 
   let {
@@ -48,6 +51,7 @@
     label = "Palette",
     empty,
     detail,
+    detailVersion,
   }: Props = $props();
 
   let query = $state("");
@@ -79,6 +83,19 @@
     const el = listRef?.querySelector(`[data-index="${selectedIndex}"]`);
     (el as HTMLElement | null)?.scrollIntoView({ block: "nearest" });
   });
+
+  // New content starts at the top: a question at its beginning must not be
+  // answered while it is scrolled out of view.
+  $effect(() => {
+    void selectedItem?.id;
+    void detailVersion;
+    if (detailRef) detailRef.scrollTop = 0;
+  });
+
+  /** Return the keyboard to the palette, e.g. before a clicked button goes away. */
+  export function focusInput() {
+    inputRef?.focus();
+  }
 
   function scrollDetail(direction: 1 | -1) {
     if (detailRef) detailRef.scrollTop += direction * detailRef.clientHeight * 0.8;
