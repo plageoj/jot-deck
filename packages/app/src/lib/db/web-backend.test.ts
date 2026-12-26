@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
-import type { ReporterConfig } from "../types";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import type { Card, ReporterConfig } from "../types";
+import type { DatabaseBackend } from "./types";
 import { createInProcessBackend } from "./__fixtures__/inProcessBackend";
 
 // The browser backend cannot spawn child processes, so the Reporter surface is
@@ -207,40 +208,75 @@ describe("Web backend GUI card edit surface", () => {
     const after = await backend.createCard({ column_id: column.id, content: "after" });
     await backend.acquireCardLock(empty.id, "owner");
 
-    await backend.discardEmptyCard(empty.id, "owner");
+    // The version it had before the card above it was created.
+    await backend.createCard({ column_id: column.id, content: "above", position: 0 });
+    await backend.discardEmptyCard(empty.id, "owner", empty.updated_at);
 
     const cards = await backend.getCardsByColumn(column.id);
-    expect(cards.map((c) => [c.id, c.position])).toEqual([[after.id, 0]]);
+    expect(cards.map((c) => [c.id, c.position])).toEqual([
+      [expect.any(String), 0],
+      [after.id, 1],
+    ]);
     expect(await backend.getDeletedCards(deck.id)).toEqual([]);
   });
 
-  it("refuses to discard a card with content, another owner, or an expired lease", async () => {
+  it("refuses to discard a card with content", async () => {
     const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const filled = await backend.createCard({ column_id: column.id, content: "keep" });
     await backend.acquireCardLock(filled.id, "owner");
-    await expect(backend.discardEmptyCard(filled.id, "owner")).rejects.toThrow(
-      "Cannot discard a card with content",
-    );
+    await expect(
+      backend.discardEmptyCard(filled.id, "owner", filled.updated_at),
+    ).rejects.toThrow("Cannot discard a card with content");
+    expect(await backend.getCardsByColumn(column.id)).toHaveLength(1);
+  });
 
-    const empty = await backend.createCard({ column_id: column.id, content: "" });
-    await backend.acquireCardLock(empty.id, "other");
-    await expect(backend.discardEmptyCard(empty.id, "owner")).rejects.toThrow(
-      "Card edit lock is not held",
-    );
+  describe("discarding a blank card whose lease expired", () => {
+    let backend: DatabaseBackend;
+    let columnId: string;
+    let card: Card;
 
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      vi.setSystemTime(Date.now() + 121_000);
-      await expect(backend.discardEmptyCard(empty.id, "other")).rejects.toThrow(
-        "Card edit lock is not held",
-      );
-    } finally {
-      vi.useRealTimers();
-    }
+    beforeEach(async () => {
+      backend = createInProcessBackend();
+      const deck = await backend.createDeck({ name: "Test deck" });
+      columnId = (await backend.createColumn({ deck_id: deck.id })).id;
+      const { id } = await backend.createCard({ column_id: columnId, content: "" });
+      card = await backend.acquireCardLock(id, "owner");
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 121_000 });
+    });
+    afterEach(() => void vi.useRealTimers());
 
-    expect(await backend.getCardsByColumn(column.id)).toHaveLength(2);
+    const discard = () => backend.discardEmptyCard(card.id, "owner", card.updated_at);
+
+    it("deletes it if nobody used it", async () => {
+      await discard();
+      expect(await backend.getCardsByColumn(columnId)).toEqual([]);
+    });
+
+    it.each<[string, () => Promise<unknown>]>([
+      ["scored it", () => backend.updateCardScore(card.id, 1)],
+      ["wrote in it", () => backend.updateCardContentCas(card.id, "mine", card.updated_at)],
+      ["deleted it", () => backend.deleteCard(card.id)],
+    ])("leaves it alone if another tab %s", async (_, use) => {
+      await use();
+      const { updated_at } = await backend.getCard(card.id);
+      await discard();
+      expect(await backend.getCard(card.id)).toMatchObject({ updated_at, locked_by: null });
+    });
+
+    it("leaves it alone even if the lease was renewed after another tab scored it", async () => {
+      await backend.updateCardScore(card.id, 1);
+      await backend.acquireCardLock(card.id, "owner");
+      await discard();
+      expect(await backend.getCard(card.id)).toMatchObject({ score: 1, locked_by: null });
+    });
+
+    it("leaves it and its lock alone if another tab edits it", async () => {
+      await backend.acquireCardLock(card.id, "other");
+      await discard();
+      expect((await backend.getCard(card.id)).locked_by).toBe("other");
+    });
   });
 
   it("rejects a stale owned CAS update without changing the card", async () => {

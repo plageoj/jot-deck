@@ -154,6 +154,17 @@ describe("canUseBrowserDatabase", () => {
     await expect(module.canUseBrowserDatabase(true)).rejects.toThrow("access to your saved notes");
   });
 
+  it.each(unsupported)("rejects without %s if that is unknown", async (_, stub) => {
+    stubStorage();
+    stub();
+    await expect(module.canUseBrowserDatabase("unknown")).rejects.toThrow("access to its storage");
+  });
+
+  it("accepts working storage whatever is known about it", async () => {
+    stubStorage();
+    expect(await module.canUseBrowserDatabase("unknown")).toBe(true);
+  });
+
   it.each([
     ["opening a file", failOpening(new DOMException("full", "QuotaExceededError"))],
     [

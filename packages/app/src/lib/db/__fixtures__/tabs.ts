@@ -45,7 +45,10 @@ class FakeLocks {
         this.grantNext();
       });
     };
-    const query = async () => ({ held: this.held.map((lock) => ({ ...lock })), pending: [] });
+    const query = async () => ({
+      held: this.held.map((lock) => ({ ...lock })),
+      pending: this.waiting.map(({ grant: _, ...lock }) => lock),
+    });
     return { request, query } as unknown as LockManager;
   }
 

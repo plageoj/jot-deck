@@ -97,13 +97,29 @@ describe("Web backend cards", () => {
     expect((await backend.acquireCardLock(card.id, "owner")).locked_by).toBe("owner");
   });
 
-  it("refuses to restore or discard a card in the wrong state", async () => {
+  it("refuses to restore a card that is not deleted", async () => {
     const card = await backend.createCard({ column_id: column.id, content: "" });
     await expect(backend.restoreCard(card.id)).rejects.toThrow("Card is not deleted");
-    await backend.deleteCard(card.id);
-    await expect(backend.discardEmptyCard(card.id, "owner")).rejects.toThrow(
-      "Cannot discard deleted card",
-    );
+  });
+
+  it("puts no card into a deleted column", async () => {
+    const target = await backend.createColumn({ deck_id: deck.id });
+    const card = await backend.createCard({ column_id: column.id, content: "a" });
+    const trashed = await backend.createCard({ column_id: target.id, content: "b" });
+    await backend.deleteCard(trashed.id);
+    await backend.deleteColumn(target.id);
+
+    const attempts = [
+      backend.createCard({ column_id: target.id, content: "c" }),
+      backend.moveCardToColumn(card.id, target.id),
+      backend.restoreCard(trashed.id),
+    ];
+    for (const attempt of attempts) await expect(attempt).rejects.toThrow("Column is deleted");
+    expect(await backend.getCardsByColumn(target.id)).toEqual([]);
+    expect((await backend.getCard(card.id)).column_id).toBe(column.id);
+
+    await backend.restoreColumn(target.id);
+    expect((await backend.restoreCard(trashed.id)).deleted_at).toBeNull();
   });
 
   it("stores timestamps as ISO 8601 with milliseconds", async () => {

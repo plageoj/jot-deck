@@ -9,6 +9,7 @@ import {
   type DatabaseCommand,
   type DatabaseStorage,
   type OperationName,
+  type SavedBefore,
   type TabState,
   type WorkerInput,
 } from "./db-protocol";
@@ -28,11 +29,12 @@ const SAVED_KEY = "jot-deck:saved-database";
 
 /** Whether this browser has opened a saved database. Kept outside of it, to
  * notice when the browser no longer gives access to it. */
-function wasSavedBefore(): boolean {
+function wasSavedBefore(): SavedBefore {
   try {
     return localStorage.getItem(SAVED_KEY) !== null;
   } catch {
-    return false;
+    // Not the same as absent: there may be notes behind the refusal.
+    return "unknown";
   }
 }
 
@@ -93,12 +95,11 @@ export async function openWebBackend(): Promise<DatabaseBackend> {
 /** A call that took this long waited for a leader that did not answer. */
 const LONG_WAIT_MS = 2_000;
 
-/** The operations that need the caller's edit lock on a card. Their first two
+/** The operations that save under the caller's edit lock. Their first two
  * arguments are the card and the holder of the lock. */
 const LOCKED_CARD_OPERATIONS = [
   "updateCardContentCasOwned",
   "updateCardContentCasAndRelease",
-  "discardEmptyCard",
 ] as const satisfies OperationName[];
 
 type Call = (operation: OperationName, args: unknown[]) => Promise<unknown>;

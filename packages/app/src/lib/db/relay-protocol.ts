@@ -11,7 +11,8 @@ export const PROTOCOL_VERSION = 1;
 
 /**
  * Every version of the app reads `version` and `type` of every message, `from`
- * of a `request`, and all of `leader` and `mismatch`. Those must never change.
+ * of a `request`, and all of `leader` and `mismatch`, and the names of the locks
+ * in `db-coordinator.ts`. Those must never change.
  */
 export type RelayMessage =
   /** `write` numbers the writes of the sender; null for anything else. */

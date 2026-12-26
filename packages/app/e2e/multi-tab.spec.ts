@@ -155,7 +155,7 @@ test("pauses saving while the leading tab hangs, and resumes on its own", async 
   await page.keyboard.press("o");
   await typeInEditor(page, "typed while saving was paused");
 
-  hang(leader);
+  await hang(leader);
   await page.keyboard.press("Control+Enter");
   await expect(notice(page)).toHaveText(
     `Saving is paused. Another Jot Deck tab ("Getting Started") isn't responding. ` +
@@ -197,7 +197,7 @@ test("saves again on recovery what was saved twice during a hang", async ({ cont
   await page.keyboard.press("o");
   await typeInEditor(page, "first");
 
-  hang(leader);
+  await hang(leader);
   await page.keyboard.press("Escape");
   await page.keyboard.type(":w");
   await page.keyboard.press("Enter");

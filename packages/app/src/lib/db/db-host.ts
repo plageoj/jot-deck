@@ -5,6 +5,7 @@ import {
   type DatabaseRequest,
   type DatabaseResponse,
   type DatabaseStatus,
+  type SavedBefore,
   type TabState,
   type WorkerInput,
   type WorkerOutput,
@@ -70,7 +71,7 @@ interface DatabaseServer {
   updateTab(tab: TabState): void;
 }
 
-async function canSave(savedBefore: boolean): Promise<boolean> {
+async function canSave(savedBefore: SavedBefore): Promise<boolean> {
   const [isSupported] = await Promise.all([canUseBrowserDatabase(savedBefore), loadSqlite()]);
   return isSupported;
 }

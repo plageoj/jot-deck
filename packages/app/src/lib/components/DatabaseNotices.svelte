@@ -53,7 +53,7 @@
     </div>
   {:else if status.openFailure?.isRetrying && status.outdated !== "cut-off"}
     <div class="banner warning" role="alert">
-      Saving is paused. Jot Deck could not open its database and is trying again.
+      Saving is paused. Jot Deck cannot access its database and is trying again.
     </div>
   {:else if status.openFailure && status.outdated !== "cut-off"}
     <div class="banner warning" role="alert">

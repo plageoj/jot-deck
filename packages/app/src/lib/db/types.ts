@@ -147,8 +147,10 @@ export interface DatabaseBackend {
    * card, and reports refusals as a result. Used by undo/redo. */
   deleteCardUnlessLocked(id: string): Promise<DeleteCardResult>;
   /** Physically delete a still-empty card whose edit lock `holder` owns,
-   * bypassing the trash. Used when a newly created card is dismissed. */
-  discardEmptyCard(id: string, holder: string): Promise<void>;
+   * bypassing the trash. Used when a newly created card is dismissed. In the
+   * browser, where the lock can expire while a tab waits or is frozen, the card
+   * is left alone if others may have used it since `expectedUpdatedAt`. */
+  discardEmptyCard(id: string, holder: string, expectedUpdatedAt: string): Promise<void>;
   restoreCard(id: string): Promise<Card>;
   getDeletedCards(deckId: string): Promise<Card[]>;
 

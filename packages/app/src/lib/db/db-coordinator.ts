@@ -14,6 +14,8 @@
  *   repeated write is recognised by any leader (`SqliteExecutor.executeOnce`).
  * - A record is dropped only when its tab is gone, which its client lock tells
  *   even about a tab that is frozen.
+ * - A write is answered only once its outcome is recorded. Until then it stays
+ *   in the queue and runs again.
  * - A write that was sent may have been applied, so only an answer settles it.
  *   A tab that cannot open the database keeps it for whoever can.
  */
@@ -30,10 +32,11 @@ import {
   type WorkerOutput,
 } from "./db-protocol";
 import { PROTOCOL_VERSION, type RelayEnvelope, type RelayMessage } from "./relay-protocol";
-import type { WriteKey } from "./sqlite-executor";
+import { UnsettledWriteError, type WriteKey } from "./sqlite-executor";
 
 const LEADER_LOCK = "jot-deck:leader";
-/** Held by every tab as long as it lives, followed by its client id. */
+/** Held by every tab as long as it lives, followed by its client id. That starts
+ * with the version, so that tabs of any version can tell who is in line. */
 const CLIENT_LOCK_PREFIX = "jot-deck:client:";
 /** Held by every tab, followed by the name of its deck. The browser reports
  * the locks of a hung tab too, so this is how others learn its name. */
@@ -93,7 +96,7 @@ interface QueuedRequest {
 }
 
 export class DatabaseCoordinator {
-  private readonly clientId = crypto.randomUUID();
+  private readonly clientId: string;
   private readonly version: number;
   private role: Role = "joining";
   private session: DatabaseSession | null = null;
@@ -103,6 +106,8 @@ export class DatabaseCoordinator {
   /** Unanswered requests, oldest first. */
   private readonly queue: QueuedRequest[] = [];
   private lastWrite = 0;
+  /** Why this tab, while leading, could not settle its oldest write. */
+  private storageError = "";
   private ticker: ReturnType<typeof setInterval> | null = null;
   private silentTicks = 0;
   private resendAtTick = RESEND_TICKS;
@@ -131,6 +136,7 @@ export class DatabaseCoordinator {
 
   constructor(private readonly options: CoordinatorOptions) {
     this.version = options.version ?? PROTOCOL_VERSION;
+    this.clientId = `${this.version}:${crypto.randomUUID()}`;
     this.tab = options.tab;
     options.channel.addEventListener("message", (event: MessageEvent<RelayEnvelope>) =>
       this.onRelay(event.data),
@@ -173,15 +179,17 @@ export class DatabaseCoordinator {
           this.canOpen = true;
           this.setStatus({ openFailure: null });
           this.flush();
-          this.offerToLead();
         }
-        const hadTurn = await this.options.locks.request(LEADER_LOCK, async () => {
+        const turn = this.options.locks.request(LEADER_LOCK, async () => {
           if (this.heir !== null && this.heir !== this.clientId) return false;
           // Not left to the outer handler: once the lock is free, another tab may
           // announce itself, which has to find this one done with failing.
           await this.lead().catch((error) => this.onOpenFailed(error));
           return true;
         });
+        // Only now, because a leader hands over to nobody who is not in line.
+        this.offerToLead();
+        const hadTurn = await turn;
         if (!hadTurn) await new Promise((resolve) => setTimeout(resolve, YIELD_MS));
       } catch (error) {
         this.onOpenFailed(error);
@@ -228,13 +236,38 @@ export class DatabaseCoordinator {
     session.close();
   }
 
-  private handOver(to: string): void {
+  private async handOver(to: string): Promise<void> {
+    if (!(await this.canHandOver(to))) return;
+    // The answer took time.
+    if (this.role !== "leading" || this.tab.visible) return;
     // From here on nothing runs in this tab, so the database can be closed.
     this.role = "following";
     this.session = null;
     this.send({ type: "handoff", to });
     this.letFirst(to);
     this.stepDown?.();
+  }
+
+  /** Whether the lock will reach `to`. The browser gives it to whoever is next in
+   * line, and only tabs of this version let the recipient go first. One of
+   * another version would take the database and cut the tabs of this one off. */
+  private async canHandOver(to: string): Promise<boolean> {
+    try {
+      const { held = [], pending = [] } = await this.options.locks.query();
+      const ownPrefix = `${CLIENT_LOCK_PREFIX}${this.version}:`;
+      const nameOf = new Map(
+        held
+          .filter(({ name }) => name?.startsWith(ownPrefix))
+          .map(({ clientId, name }) => [clientId, name]),
+      );
+      const line = pending
+        .filter(({ name }) => name === LEADER_LOCK)
+        .map(({ clientId }) => nameOf.get(clientId));
+      return line.includes(CLIENT_LOCK_PREFIX + to) && !line.includes(undefined);
+    } catch (error) {
+      console.warn("[db] Failed to look up the tabs in line:", error);
+      return false;
+    }
   }
 
   private letFirst(clientId: string): void {
@@ -312,8 +345,14 @@ export class DatabaseCoordinator {
     while (this.role === "leading" && this.queue.length > 0) {
       const { id, command, write } = this.queue[0];
       const outcome = this.run(this.clientId, command, write);
+      // Not settled; `tick` tries again.
+      if (!outcome) return;
       this.queue.shift();
-      if (outcome) this.options.post({ id, ...outcome });
+      this.options.post({ id, ...outcome });
+      if (this.status.openFailure) {
+        this.reconnect();
+        this.setStatus({ openFailure: null });
+      }
     }
     // After a failure nobody is there to receive anything, and what has not been
     // sent can still be rejected.
@@ -326,6 +365,8 @@ export class DatabaseCoordinator {
     if (this.queue.length === 0) this.stopTicking();
   }
 
+  /** Null when there is nothing to answer: a late copy, or a write that has to
+   * run again because its outcome could not be recorded. */
   private run(
     clientId: string,
     command: DatabaseCommand,
@@ -338,6 +379,11 @@ export class DatabaseCoordinator {
         ? { ok: true, value: this.session!.execute(operation, args) }
         : this.session!.executeOnce({ clientId, number: write }, operation, args);
     } catch (error) {
+      if (error instanceof UnsettledWriteError) {
+        console.warn("[db]", error);
+        this.storageError = error.message;
+        return null;
+      }
       return { ok: false, error: serializeError(error) };
     }
   }
@@ -383,7 +429,7 @@ export class DatabaseCoordinator {
         if (!message.visible) this.offerToLead();
         break;
       case "want":
-        if (this.role === "leading" && !this.tab.visible) this.handOver(message.from);
+        if (this.role === "leading" && !this.tab.visible) void this.handOver(message.from);
         break;
       case "handoff":
         this.letFirst(message.to);
@@ -423,18 +469,27 @@ export class DatabaseCoordinator {
     }
   }
 
-  // --- A leader that does not answer ---
+  // --- Requests that stay unanswered ---
 
+  /** While leading, only a write that cannot be settled is left in the queue. */
   private tick(): void {
-    if (this.role !== "following") return;
+    const isLeading = this.role === "leading";
+    if (!isLeading && this.role !== "following") return;
     this.silentTicks++;
-    if (this.silentTicks === STALL_TICKS) void this.reportBlocked("unresponsive");
+    if (this.silentTicks === STALL_TICKS) {
+      if (isLeading) {
+        this.setStatus({ openFailure: { message: this.storageError, isRetrying: true } });
+      } else {
+        void this.reportBlocked("unresponsive");
+      }
+    }
     if (this.silentTicks >= this.resendAtTick) {
       this.resendAtTick +=
         this.silentTicks < STALL_TICKS
           ? RESEND_TICKS
           : Math.min(this.silentTicks, MAX_RESEND_TICKS);
-      this.resend();
+      if (isLeading) this.flush();
+      else this.resend();
     }
   }
 

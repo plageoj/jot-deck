@@ -192,8 +192,10 @@ describe("openWebBackend", () => {
   it("works where localStorage is not allowed", async () => {
     vi.stubGlobal("localStorage", undefined);
     vi.stubGlobal("navigator", { storage: { persist: async () => true } });
-    stubWorker(({ id }) => ({ id, ok: true }));
+    const input = stubWorker(({ id }) => ({ id, ok: true }));
     await expect(openWebBackend()).resolves.toBeDefined();
+    // Which is not to say that nothing was saved.
+    expect(input).toContainEqual({ type: "start", storage: "browser", savedBefore: "unknown" });
     vi.unstubAllGlobals();
   });
 

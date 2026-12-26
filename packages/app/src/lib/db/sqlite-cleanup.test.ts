@@ -36,6 +36,16 @@ it("deletes trashed cards after 30 days, with tags nothing else uses", () => {
   expect(names("SELECT name FROM tags")).toEqual(["shared"]);
 });
 
+it("keeps a trashed column that a live card is in, and deletes the rest", () => {
+  // Older versions could put a card into a deleted column.
+  const card = addCard(columns[0], "alive");
+  for (const column of columns) executor.execute("deleteColumn", [column.id]);
+  db.exec({ sql: "UPDATE cards SET deleted_at = NULL WHERE id = ?", bind: [card.id] });
+  deleteExpired(db, inDays(31));
+  expect(names("SELECT name FROM columns")).toEqual(["A"]);
+  expect(names("SELECT content FROM cards")).toEqual(["alive"]);
+});
+
 it("deletes a trashed column together with its cards", () => {
   addCard(columns[0], "goes with it");
   addCard(columns[1], "stays");

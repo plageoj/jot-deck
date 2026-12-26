@@ -62,15 +62,15 @@ export function leaderDeck(page: Page): Promise<string | undefined> {
 }
 
 /** Keep the tab's database Worker busy until the tab is closed. */
-export function hang(page: Page): void {
+export async function hang(page: Page): Promise<void> {
   const worker = page.workers().find((worker) => worker.url().includes("db-worker"));
   if (!worker) throw new Error("The tab has no database worker");
-  // Never settles, except by failing when the tab is closed.
-  worker
-    .evaluate(() => {
+  // In a task of its own, so that the caller can wait for it to be under way.
+  await worker.evaluate(() => {
+    setTimeout(() => {
       for (;;);
-    })
-    .catch(() => {});
+    });
+  });
 }
 
 /** Pages of a headless browser are all visible, so pretend. */

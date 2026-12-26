@@ -977,6 +977,50 @@ describe("DeckData new cards", () => {
     expect(state.deleteCardCalls).toEqual([card!.id]);
   });
 
+  /** Holds saves up until the returned function lets them go on, or fail. */
+  function holdSaves() {
+    let go!: (error?: Error) => void;
+    const gate = new Promise<void>((resolve, reject) => {
+      go = (error) => (error ? reject(error) : resolve());
+    });
+    const original = mockBackend.updateCardContentCasOwned!;
+    vi.spyOn(mockBackend, "updateCardContentCasOwned").mockImplementation(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    return go;
+  }
+
+  it("releases the lock only after the save under way, and keeps what it saved", async () => {
+    const release = vi.spyOn(mockBackend, "releaseCardLock");
+    const { session } = await editNewCard();
+    const go = holdSaves();
+    const saving = data.saveCardEdit(session, "idea");
+    const closing = data.cancelCardEdit(session);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(release).not.toHaveBeenCalled();
+
+    go();
+    expect(await Promise.all([saving, closing])).toEqual([true, true]);
+    expect(release).toHaveBeenCalledOnce();
+    expect(state.discardEmptyCardCalls).toEqual([]);
+    vi.restoreAllMocks();
+  });
+
+  it("cleans up a new card closed during a save that fails", async () => {
+    const { card, session } = await editNewCard();
+    const go = holdSaves();
+    const saving = data.saveCardEdit(session, "idea");
+    const closing = data.cancelCardEdit(session);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(state.discardEmptyCardCalls).toEqual([]);
+
+    go(new Error("lock lost"));
+    expect(await Promise.all([saving, closing])).toEqual([false, true]);
+    expect(state.discardEmptyCardCalls).toEqual([card.id]);
+    vi.restoreAllMocks();
+  });
+
   it("drops a discarded card locally even when the reload fails", async () => {
     const { card, session } = await editNewCard();
     const original = mockBackend.getColumnsByDeck;

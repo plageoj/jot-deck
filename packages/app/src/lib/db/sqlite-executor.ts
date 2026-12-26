@@ -15,6 +15,18 @@ export interface WriteKey {
   number: number;
 }
 
+/** The outcome of a write could not be looked up or recorded. Nothing was
+ * stored, but a copy of it may still succeed, so it has not failed yet. */
+export class UnsettledWriteError extends Error {}
+
+function settle<T>(step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    throw new UnsettledWriteError(serializeError(error).message);
+  }
+}
+
 /**
  * Runs operations against an opened database, whatever storage it was opened
  * on. Each write is a single transaction, including the reads it depends on,
@@ -36,15 +48,19 @@ export class SqliteExecutor {
   /**
    * Run a write unless it ran before, in which case its recorded outcome is
    * returned. Null means the client already has the answer and has moved on:
-   * this is a late copy of the message, to be dropped.
+   * this is a late copy of the message, to be dropped. Throws only
+   * `UnsettledWriteError`.
    */
   executeOnce(key: WriteKey, operation: OperationName, args: unknown[]): DatabaseOutcome | null {
-    const applied = this.db.selectArray(
-      "SELECT write_number, outcome FROM applied_writes WHERE client_id = ?",
-      [key.clientId],
-    ) as [number, string] | undefined;
+    const applied = settle(
+      () =>
+        this.db.selectArray(
+          "SELECT write_number, outcome FROM applied_writes WHERE client_id = ?",
+          [key.clientId],
+        ) as [number, string] | undefined,
+    );
     if (applied && key.number < applied[0]) return null;
-    if (applied && key.number === applied[0]) return JSON.parse(applied[1]) as DatabaseOutcome;
+    if (applied?.[0] === key.number) return JSON.parse(applied[1]) as DatabaseOutcome;
 
     try {
       const run = this.prepare(operation, args);
@@ -59,11 +75,7 @@ export class SqliteExecutor {
       // The write was rolled back, so running it again would be safe for the
       // data. It is recorded anyway because a second run could succeed after
       // the user was told that it failed.
-      try {
-        this.record(key, outcome);
-      } catch (recordError) {
-        console.warn("[db] Failed to record a rejected write:", recordError);
-      }
+      settle(() => this.record(key, outcome));
       return outcome;
     }
   }

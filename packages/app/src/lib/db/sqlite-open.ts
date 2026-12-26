@@ -4,6 +4,7 @@ import sqlite3InitModule, {
   type Sqlite3Static,
 } from "@sqlite.org/sqlite-wasm";
 import { BROWSER_DATABASE } from "./browser-database";
+import type { SavedBefore } from "./db-protocol";
 
 /** The database, its journal and temporary files, with room to spare. */
 const FILE_SLOTS = 6;
@@ -108,18 +109,21 @@ interface WorkerFileHandle extends FileSystemFileHandle {
 }
 
 /** What browsers throw where they do not allow storage, as in private windows. */
-const UNSUPPORTED_ERRORS = ["SecurityError", "NotSupportedError"];
+const UNSUPPORTED_ERRORS = new Set(["SecurityError", "NotSupportedError"]);
 
 const errorName = (error: unknown) => (error as Error | null)?.name ?? "";
 
 /**
  * Whether this browser can save the database and coordinate its tabs. Rejects
- * when that is unclear, or when it cannot although notes were saved before: an
- * empty database in their place would look as if they were gone.
+ * when that is unclear, or when it cannot although notes may have been saved
+ * before: an empty database in their place would look as if they were gone.
  */
-export async function canUseBrowserDatabase(savedBefore: boolean): Promise<boolean> {
+export async function canUseBrowserDatabase(savedBefore: SavedBefore): Promise<boolean> {
   const problem = await findStorageProblem();
   if (problem === null) return true;
+  if (savedBefore === "unknown") {
+    throw new Error(`The browser does not give access to its storage: ${problem}`);
+  }
   if (savedBefore) {
     throw new Error(`The browser does not give access to your saved notes: ${problem}`);
   }
@@ -138,7 +142,7 @@ async function findStorageProblem(): Promise<string | null> {
     if (await hasDatabase(root)) return null;
     return await tryStorage(root);
   } catch (error) {
-    if (UNSUPPORTED_ERRORS.includes(errorName(error))) return String(error);
+    if (UNSUPPORTED_ERRORS.has(errorName(error))) return String(error);
     throw error;
   }
 }

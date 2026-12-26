@@ -99,10 +99,12 @@ export type DatabaseResponse = DatabaseOutcome & { id: string };
  * one tab and is gone with it. */
 export type DatabaseStorage = "browser" | "memory";
 
+/** Whether this browser has opened a saved database at some time. */
+export type SavedBefore = boolean | "unknown";
+
 /** What the UI sends to its Worker. `start` comes first, once. */
 export type WorkerInput =
-  /** `savedBefore`: this browser has opened a saved database at some time. */
-  | { type: "start"; storage: DatabaseStorage; savedBefore: boolean }
+  | { type: "start"; storage: DatabaseStorage; savedBefore: SavedBefore }
   /** The state of the tab the Worker belongs to. */
   | ({ type: "tab" } & TabState)
   | DatabaseRequest;
@@ -125,7 +127,8 @@ export interface DatabaseStatus {
     reason: "unresponsive" | "outdated";
     deckName: string | null;
   } | null;
-  /** This tab failed to open the database, and no other tab has it open.
+  /** This tab failed to open the database, and no other tab has it open. Or it
+   * has it open but cannot store a write, which it keeps retrying.
    * Without `isRetrying` it has given up, until another tab opens it or the UI
    * sends something. */
   openFailure: { message: string; isRetrying: boolean } | null;

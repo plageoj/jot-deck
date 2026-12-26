@@ -25,7 +25,7 @@ function createSessions() {
         lockedCard(id, null, content),
     ),
     releaseCardLock: vi.fn(async (id: string, _owner: string) => lockedCard(id, null)),
-    discardEmptyCard: vi.fn(async (_id: string, _owner: string) => {}),
+    discardEmptyCard: vi.fn(async (_id: string, _owner: string, _expected: string) => {}),
   };
   const onCardChanged = vi.fn<(card: Card) => void>();
   const onRenewalError = vi.fn<(error: unknown) => void>();
@@ -75,7 +75,11 @@ describe("CardEditSessions", () => {
 
     await sessions.discard(session);
 
-    expect(backend.discardEmptyCard).toHaveBeenCalledWith("card-1", session.owner);
+    expect(backend.discardEmptyCard).toHaveBeenCalledWith(
+      "card-1",
+      session.owner,
+      session.expectedUpdatedAt,
+    );
     expect(backend.releaseCardLock).not.toHaveBeenCalled();
     expect(sessions.isActive(session)).toBe(false);
   });

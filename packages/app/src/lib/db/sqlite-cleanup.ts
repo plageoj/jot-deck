@@ -4,8 +4,8 @@ const DELETE_AFTER_DAYS = 30;
 
 /**
  * Physically delete what has been in the trash for 30 days, and tags no card
- * uses any more. The same steps as `cleanup.rs` in the Rust core: when that
- * changes, change this too.
+ * uses any more. Follows `cleanup.rs` in the Rust core: when that changes,
+ * change this too.
  */
 export function deleteExpired(db: Database, now = new Date()): void {
   const threshold = new Date(now.getTime() - DELETE_AFTER_DAYS * 86_400_000).toISOString();
@@ -16,7 +16,12 @@ export function deleteExpired(db: Database, now = new Date()): void {
       bind: [threshold],
     });
     db.exec({ sql: `DELETE FROM cards WHERE ${expired}`, bind: [threshold] });
-    db.exec({ sql: `DELETE FROM columns WHERE ${expired}`, bind: [threshold] });
+    // Referenced by a live card, a column cannot be deleted, and the failure
+    // would undo all of this.
+    db.exec({
+      sql: `DELETE FROM columns WHERE ${expired} AND id NOT IN (SELECT column_id FROM cards)`,
+      bind: [threshold],
+    });
     db.exec("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM card_tags)");
   });
 }

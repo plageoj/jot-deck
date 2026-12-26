@@ -821,6 +821,10 @@ export class DeckData {
   }
 
   async finishCardEdit(session: EditSession): Promise<boolean> {
+    // It also decides whether a new card is still empty.
+    while (this.editSessions.pendingSave(session)) {
+      await this.editSessions.pendingSave(session);
+    }
     if (
       this.newCardGenerations.has(session.cardId) &&
       isBlank(this.findCardContent(session.cardId) ?? "")

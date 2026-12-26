@@ -208,11 +208,19 @@ describe("handing the database to a visible tab", () => {
 
   it("goes to another tab when the recipient closes at that moment", async () => {
     const leader = await openTab({ visible: false });
-    const recipient = browser.openTab({ visible: false });
-    const other = browser.openTab({ visible: false });
-    await Promise.all([recipient.open(), other.open()]);
+    // First in line, so that it gets the lock without being meant to.
+    const other = await openTab({ visible: false });
+    const recipient = await openTab({ visible: false });
+    const post = leader.channel.postMessage.bind(leader.channel);
+    vi.spyOn(leader.channel, "postMessage").mockImplementation((message) => {
+      post(message);
+      if (message.type === "handoff") recipient.close();
+    });
     recipient.update({ visible: true });
-    recipient.close();
+    await settle();
+    expect(leader.channel.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "handoff" }),
+    );
     const write = track(other.call("createDeck", { name: "Kept" }));
     await pass(1_500);
     expect(write.outcome).toMatchObject({ ok: true });
@@ -457,7 +465,102 @@ describe("a tab that cannot open the database", () => {
   });
 });
 
+describe("a write that the storage neither takes nor records", () => {
+  const breakStorage = () =>
+    browser.db.exec(
+      `CREATE TRIGGER broken BEFORE INSERT ON applied_writes
+       BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+    );
+  const repairStorage = () => browser.db.exec("DROP TRIGGER broken");
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  it("stays unanswered in the leading tab, which tells why and goes on by itself", async () => {
+    const tab = await openTab();
+    breakStorage();
+    const write = track(tab.call("createDeck", { name: "Kept" }));
+    const next = track(tab.call("createDeck", { name: "Next" }));
+    await pass(1_000);
+    expect(tab.status.openFailure).toBeNull();
+    await pass(60_000);
+    expect(tab.status.openFailure).toMatchObject({
+      message: expect.stringContaining("disk full"),
+      isRetrying: true,
+    });
+    expect([write.outcome, next.outcome]).toEqual([null, null]);
+
+    repairStorage();
+    await pass(10_000);
+    expect(write.outcome).toMatchObject({ ok: true });
+    expect(next.outcome).toMatchObject({ ok: true });
+    expect(tab.status.openFailure).toBeNull();
+    expect(deckNames()).toEqual(["Kept", "Next"]);
+  });
+
+  it("stays unanswered in another tab, which reports the leading one", async () => {
+    await openTab({ deckName: "Work" });
+    const tab = await openTab();
+    breakStorage();
+    const write = track(tab.call("createDeck", { name: "Kept" }));
+    await pass(60_000);
+    expect(write.outcome).toBeNull();
+    expect(tab.status.blocked).toEqual({ reason: "unresponsive", deckName: "Work" });
+
+    repairStorage();
+    await pass(10_000);
+    expect(write.outcome).toMatchObject({ ok: true });
+    expect(tab.status.blocked).toBeNull();
+    expect(deckNames()).toEqual(["Kept"]);
+  });
+
+  it("moves with the leading role", async () => {
+    const first = await openTab();
+    const second = await openTab({ visible: false });
+    breakStorage();
+    const write = track(first.call("createDeck", { name: "Kept" }));
+    await pass(5_000);
+    first.update({ visible: false });
+    second.update({ visible: true });
+    await pass(1_000);
+    expect(browser.opened).toBe(2);
+    expect(write.outcome).toBeNull();
+    repairStorage();
+    await pass(10_000);
+    expect(write.outcome).toMatchObject({ ok: true });
+    expect(deckNames()).toEqual(["Kept"]);
+  });
+});
+
 describe("tabs that run different versions of the app", () => {
+  it.each([
+    ["newer", 1, 2],
+    ["older", 2, 1],
+  ])("does not hand over while a tab of a %s version is in line", async (_, own, foreign) => {
+    const leader = await openTab({ version: own });
+    const other = browser.openTab({ version: foreign, visible: false });
+    const opened = track(other.open());
+    await settle();
+    const heir = await openTab({ version: own, visible: false });
+
+    leader.update({ visible: false });
+    heir.update({ visible: true });
+    await pass(100);
+    expect(browser.opened).toBe(1);
+    expect(opened.outcome).toBeNull();
+    expect(await heir.call("createDeck", { name: "Saved" })).toMatchObject({ ok: true });
+
+    // Without it, the hand-off works again.
+    other.close();
+    heir.update({ visible: false });
+    heir.update({ visible: true });
+    await pass(100);
+    expect(browser.opened).toBe(2);
+    leader.channel.pause();
+    expect(await heir.call("getAllDecks")).toMatchObject({ value: [{ name: "Saved" }] });
+  });
+
   it("lets the older leader finish and asks for its reload", async () => {
     const older = await openTab({ deckName: "Work", version: 1 });
     const newer = browser.openTab({ version: 2 });

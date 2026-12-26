@@ -1,7 +1,7 @@
 import type { Database } from "@sqlite.org/sqlite-wasm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { OperationName } from "./db-protocol";
-import { SqliteExecutor } from "./sqlite-executor";
+import { SqliteExecutor, UnsettledWriteError } from "./sqlite-executor";
 import { openMemoryDatabase } from "./sqlite-open";
 import type { Card, Column, Deck } from "../types";
 
@@ -99,16 +99,23 @@ describe("SqliteExecutor.executeOnce", () => {
     expect(db.selectValues("SELECT client_id FROM applied_writes")).toEqual(["other"]);
   });
 
-  it("stores neither the write nor its record when recording fails", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("gives no outcome, and stores nothing, while it cannot record one", () => {
     failOn("INSERT ON applied_writes");
-    const failure = { ok: false, error: { message: expect.stringContaining("injected") } };
-    expect(createDeck(1, "Lost")).toMatchObject(failure);
-    expect(warn).toHaveBeenCalledOnce();
+    expect(() => createDeck(1, "Lost")).toThrow(UnsettledWriteError);
+    expect(() => createDeck(1, "Lost")).toThrow("injected");
     expect(deckNames()).toEqual([]);
     db.exec("DROP TRIGGER fail");
     expect(createDeck(1, "Again")).toMatchObject({ ok: true });
     expect(deckNames()).toEqual(["Again"]);
+  });
+
+  it("gives no outcome while it cannot tell whether the write ran before", () => {
+    createDeck(1, "Once");
+    db.exec("ALTER TABLE applied_writes RENAME TO unreadable");
+    expect(() => createDeck(1, "Once")).toThrow(UnsettledWriteError);
+    db.exec("ALTER TABLE unreadable RENAME TO applied_writes");
+    expect(createDeck(1, "Once")).toMatchObject({ ok: true });
+    expect(deckNames()).toEqual(["Once"]);
   });
 });
 
