@@ -13,7 +13,6 @@
     type CompletionResult,
   } from "@codemirror/autocomplete";
   import { TAG_PATTERN, type EditEntry, type OpenEditor } from "#lib/types.ts";
-  import { isTauri } from "#lib/db/index.ts";
   import { isMac } from "#lib/platform.ts";
   import { settingsStore } from "#lib/settings.svelte.ts";
 
@@ -262,9 +261,9 @@
           override: [tagCompletionSource],
         }),
         triggerCompletionOnTag,
-        // In the browser a save can wait long for another tab. The editor closes
-        // once it is done, so text typed in the meantime would be lost.
-        ...(isTauri() ? [] : [EditorState.changeFilter.of(() => terminalAction === null)]),
+        // A save can wait for another tab or process. The editor closes once it is
+        // done, so text typed in the meantime would be lost.
+        EditorState.changeFilter.of(() => terminalAction === null),
         placeholder("Start typing..."),
         theme,
         EditorView.lineWrapping,

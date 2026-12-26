@@ -153,8 +153,6 @@ describe("CardEditor entry position", () => {
 describe("CardEditor while a save waits", () => {
   const type = (view: EditorView, insert: string) => view.dispatch({ changes: { from: 0, insert } });
 
-  afterEach(() => vi.unstubAllGlobals());
-
   it("takes no text that closing the editor would lose, until the save fails", async () => {
     let finish!: (saved: boolean) => void;
     const view = mountEditor(
@@ -171,13 +169,5 @@ describe("CardEditor while a save waits", () => {
     await Promise.resolve();
     type(view, "c");
     expect(view.state.doc.toString()).toBe(`ca${CONTENT}`);
-  });
-
-  it("goes on taking text in the desktop app, where saving does not wait", () => {
-    vi.stubGlobal("__TAURI_INTERNALS__", {});
-    const view = mountEditor("start", vi.fn(() => new Promise<boolean>(() => {})));
-    fireEvent.keyDown(view.contentDOM, { key: "Enter", ctrlKey: true });
-    type(view, "b");
-    expect(view.state.doc.toString()).toBe(`b${CONTENT}`);
   });
 });

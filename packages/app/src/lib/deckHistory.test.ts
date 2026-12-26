@@ -153,6 +153,20 @@ describe("DeckHistory", () => {
     expect(current).toBe("a");
   });
 
+  it("forgets a return that a deck opened just then has cut off", async () => {
+    show("a");
+    show("b");
+    leaveDeck.mockResolvedValueOnce(false);
+    const go = vi.spyOn(history, "go").mockImplementationOnce(() => show("c"));
+    await back();
+    await vi.waitFor(() => expect(current).toBe("c"));
+    expect(go).toHaveBeenCalledOnce();
+    expect(location.pathname).toBe("/d/c");
+    await back();
+    expect(current).toBe("a");
+    expect(location.pathname).toBe("/d/a");
+  });
+
   it("does not try again if the way back ends elsewhere", async () => {
     show("a");
     show("b");

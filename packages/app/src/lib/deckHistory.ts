@@ -144,6 +144,9 @@ export class DeckHistory {
     // The current entry can be another one than `index` tells while leaving.
     const index = readIndex(history.state) ?? this.index;
     this.index = method === "pushState" ? index + 1 : index;
+    // A new entry removes those that a return still under way was heading for,
+    // and then no event tells about it.
+    if (method === "pushState") this.isReturning = false;
     // Keeps `?db=memory`, without which a reload would open the saved database.
     const url = (deckId === null ? "/" : `/d/${deckId}`) + location.search;
     // Keeping SvelteKit's part of the state makes its router see one and the same

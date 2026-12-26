@@ -276,6 +276,27 @@ describe("FocusManager persistence", () => {
     }
   });
 
+  it("does not restore an outdated state of a tab whose storage is full", () => {
+    const focus = new FocusManager(new DeckData());
+    focus.setCurrentDeck("deck-A");
+    focus.persistCurrent();
+    const setItem = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key,
+      value,
+    ) {
+      if (this === sessionStorage) throw new DOMException("full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    focus.focusedColumnIndex = 3;
+    focus.persistCurrent();
+    spy.mockRestore();
+    const afterReload = new FocusManager(new DeckData());
+    afterReload.setCurrentDeck("deck-A");
+    expect(afterReload.focusedColumnIndex).toBe(3);
+  });
+
   it("works without storage", () => {
     const blocked = () => {
       throw new DOMException("denied", "SecurityError");

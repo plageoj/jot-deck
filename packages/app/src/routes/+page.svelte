@@ -448,7 +448,7 @@
   async function leaveDeck(): Promise<boolean> {
     closeDeckOverlays();
 
-    const rename = columnRename;
+    const rename = columnRename ?? renameSave?.rename;
     if (rename && !(await commitColumnRename())) {
       columnRename ??= { ...rename, focusRequest: rename.focusRequest + 1 };
       return false;
@@ -511,13 +511,25 @@
     };
   }
 
-  /** Whether nothing was left to save or saving succeeded. */
+  /** The rename being saved. Its input is closed already. */
+  let renameSave: { rename: ColumnRename; isSaved: Promise<boolean> } | null = null;
+
+  /** Whether nothing was left to save or saving succeeded. Without an open
+   * input, that of a rename still being saved. */
   async function commitColumnRename(): Promise<boolean> {
     const rename = columnRename;
-    if (!rename) return true;
+    if (!rename) return renameSave?.isSaved ?? true;
     columnRename = null;
     const changes = columnRenameToCommit(rename, data.currentDeck?.id ?? null, data.columns);
-    return !changes || (await data.editColumn(rename.columnId, changes)) !== null;
+    if (!changes) return true;
+    const isSaved = data.editColumn(rename.columnId, changes).then((column) => column !== null);
+    const save = { rename, isSaved };
+    renameSave = save;
+    try {
+      return await isSaved;
+    } finally {
+      if (renameSave === save) renameSave = null;
+    }
   }
 
   // A deck switch unmounts the rename input; save its draft the way a card

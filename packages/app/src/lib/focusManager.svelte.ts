@@ -431,11 +431,18 @@ export class FocusManager {
       lastFocusedCardByColumn: snapshot,
       focusMode: focusMode === "card" ? "card" : "column",
     } satisfies PersistedFocusState);
+    const key = FOCUS_STATE_PREFIX + this.currentDeckId;
     for (const getStorage of FOCUS_STORAGES) {
       try {
-        getStorage().setItem(FOCUS_STATE_PREFIX + this.currentDeckId, state);
+        getStorage().setItem(key, state);
       } catch {
-        // Storage unavailable — ignore
+        // Full or unavailable. What an earlier call stored is out of date, and
+        // would be preferred to what the other storage may have taken.
+        try {
+          getStorage().removeItem(key);
+        } catch {
+          // Unavailable, so there is nothing to read from it either.
+        }
       }
     }
   }

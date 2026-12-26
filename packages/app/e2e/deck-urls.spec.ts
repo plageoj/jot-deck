@@ -284,6 +284,29 @@ test("keeps a column rename open if it cannot be saved", async ({ context }) => 
   await expect(page.getByLabel("Column name")).toHaveValue("Renamed");
 });
 
+test("waits for a column rename confirmed just before going back", async ({ context }) => {
+  const { page, ids } = await openTwoDecks(context);
+  await page.evaluate(async () => {
+    const path = "/src/lib/db/index.ts";
+    const { getDatabase } = await import(/* @vite-ignore */ path);
+    const failRename = new Promise((_, reject) => {
+      Object.assign(window, { failRename: () => reject(new Error("offline")) });
+    });
+    (await getDatabase()).updateColumn = () => failRename;
+  });
+  await page.keyboard.press("r");
+  await page.getByLabel("Column name").fill("Renamed");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Column name")).toHaveCount(0);
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(`/d/${ids.One}`);
+  await expect(heading(page)).toHaveText("Two");
+  await page.evaluate(() => (window as unknown as { failRename: () => void }).failRename());
+  await expect(notice(page)).toContainText("Failed to update column");
+  await expect(page).toHaveURL(`/d/${ids.Two}`);
+  await expect(page.getByLabel("Column name")).toHaveValue("Renamed");
+});
+
 test("closes palettes and dialogs of the deck it leaves", async ({ context }) => {
   const { page, ids } = await openTwoDecks(context);
   await page.keyboard.press("Control+p");
