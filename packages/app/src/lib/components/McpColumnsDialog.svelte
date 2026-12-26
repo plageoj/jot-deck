@@ -74,8 +74,11 @@
       error = "Couldn't write to the clipboard. Nothing was copied.";
       return;
     }
-    // Changed during the write: the clipboard no longer matches the selection.
-    if (isStale()) return;
+    if (closed) return;
+    if (isStale()) {
+      error = "The selection changed. The clipboard has the previous one; copy again.";
+      return;
+    }
     copied = true;
     clearTimeout(resetTimer);
     resetTimer = setTimeout(() => (copied = false), 1500);

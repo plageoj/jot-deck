@@ -117,6 +117,19 @@ describe("McpColumnsDialog", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
+  it("warns when the selection changes during the clipboard write", async () => {
+    let finish = () => {};
+    writeText.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    renderDialog();
+    await fireEvent.click(checkbox("Inbox"));
+    await fireEvent.click(copyButton());
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+    await fireEvent.click(checkbox("Todo"));
+    finish();
+    expect((await screen.findByRole("alert")).textContent).toContain("copy again");
+    expect(screen.queryByRole("button", { name: "Copied!" })).toBeNull();
+  });
+
   it("reports a failed clipboard write", async () => {
     writeText.mockRejectedValueOnce(new Error("denied"));
     renderDialog();
