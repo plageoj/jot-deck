@@ -65,12 +65,12 @@ describe("DeckHistory", () => {
     expect(location.pathname).toBe("/");
     show("a");
     expect(location.pathname).toBe("/d/a");
-    expect(history.length).toBe(length);
+    expect(history).toHaveLength(length);
     show("b");
     expect(location.pathname).toBe("/d/b");
-    expect(history.length).toBe(length + 1);
+    expect(history).toHaveLength(length + 1);
     show("b");
-    expect(history.length).toBe(length + 1);
+    expect(history).toHaveLength(length + 1);
   });
 
   it("keeps the query and the state of the router", () => {
@@ -98,7 +98,7 @@ describe("DeckHistory", () => {
     decks.delete("b");
     show("c");
     expect(location.pathname).toBe("/d/c");
-    expect(history.length).toBe(length);
+    expect(history).toHaveLength(length);
     expect(onMissingDeck).not.toHaveBeenCalled();
     decks.clear();
     show(null);
