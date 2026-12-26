@@ -213,6 +213,49 @@ describe("openWebBackend", () => {
     ]);
   });
 
+  it("asks for missed changes whenever the page is in use again", async () => {
+    const input = stubWorker();
+    await openWebBackend();
+    const count = () => input.filter(({ type }) => type === "resume").length;
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    dispatchEvent(Object.assign(new Event("pageshow"), { persisted: false }));
+    expect(count()).toBe(0);
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(count()).toBe(1);
+    document.dispatchEvent(new Event("resume"));
+    dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    expect(count()).toBe(3);
+  });
+
+  it("reports changes by other tabs, including those before anybody listened", async () => {
+    let tell!: (message: WorkerOutput) => void;
+    vi.stubGlobal("navigator", { storage: { persist: async () => true } });
+    stubWorker(({ id }) => ({ id, ok: true }));
+    const Stub = Worker as unknown as new () => { receive(message: WorkerOutput): void };
+    vi.stubGlobal(
+      "Worker",
+      class extends Stub {
+        constructor() {
+          super();
+          tell = (message) => this.receive(message);
+        }
+      },
+    );
+    const backend = await openWebBackend();
+    const listener = vi.fn();
+    const stop = backend.watchChanges!(listener);
+    expect(listener).not.toHaveBeenCalled();
+    tell({ type: "changed" });
+    expect(listener).toHaveBeenCalledOnce();
+    stop();
+    tell({ type: "changed" });
+    expect(listener).toHaveBeenCalledOnce();
+    backend.watchChanges!(listener);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
   const tryToLeave = () => !dispatchEvent(new Event("beforeunload", { cancelable: true }));
 
   it("asks before leaving while a write waits, if there is anything to lose", async () => {

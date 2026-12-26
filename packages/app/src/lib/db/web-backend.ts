@@ -50,12 +50,35 @@ function confirmLeaving(event: BeforeUnloadEvent): void {
   event.preventDefault();
 }
 
+/** Reports changes by other tabs. One that comes before anybody listens is kept,
+ * because the page may have read the data already. */
+class ChangeSignal {
+  private listener: (() => void) | null = null;
+  private isMissed = false;
+
+  readonly emit = (): void => {
+    if (this.listener) this.listener();
+    else this.isMissed = true;
+  };
+
+  readonly watch = (listener: () => void): (() => void) => {
+    this.listener = listener;
+    if (this.isMissed) listener();
+    this.isMissed = false;
+    return () => {
+      if (this.listener === listener) this.listener = null;
+    };
+  };
+}
+
 /** Start the database Worker and wait until its database is open, in this tab
  * or in another one. */
 export async function openWebBackend(): Promise<DatabaseBackend> {
   const worker = new Worker(new URL("./db-worker.ts", import.meta.url), { type: "module" });
   const send = (message: WorkerInput) => worker.postMessage(message);
+  const changes = new ChangeSignal();
   const client = new WorkerClient(worker, {
+    onChange: changes.emit,
     onStatus: (status) => (webDatabaseStatus.current = status),
     onSavingChange: (isSaving) => {
       // Leaving now would lose the writes that wait in this tab.
@@ -72,9 +95,17 @@ export async function openWebBackend(): Promise<DatabaseBackend> {
     deckName: webDatabaseStatus.deckName,
   };
   const sendTab = () => send({ type: "tab", ...tab });
+  const resume = () => send({ type: "resume" });
   document.addEventListener("visibilitychange", () => {
     tab.visible = document.visibilityState === "visible";
     sendTab();
+    if (tab.visible) resume();
+  });
+  // The browser may have dropped messages while it had the page frozen, or kept
+  // it for the back button.
+  document.addEventListener("resume", resume);
+  addEventListener("pageshow", (event) => {
+    if (event.persisted) resume();
   });
   webDatabaseStatus.onDeckNameChange = (deckName) => {
     tab.deckName = deckName;
@@ -89,7 +120,10 @@ export async function openWebBackend(): Promise<DatabaseBackend> {
     rememberSaved();
     navigator.storage.persist().catch(() => {});
   }
-  return createWebBackend((command) => client.send(command));
+  return {
+    ...createWebBackend((command) => client.send(command)),
+    watchChanges: changes.watch,
+  };
 }
 
 /** A call that took this long waited for a leader that did not answer. */

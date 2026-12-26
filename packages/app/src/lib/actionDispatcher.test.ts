@@ -819,13 +819,10 @@ describe("ActionDispatcher while the selected deck is not loaded", () => {
     expect(select).toHaveBeenCalledWith(data.decks[1]);
   });
 
-  it("the Reload Deck command reloads and clamps focus on success", async () => {
-    vi.spyOn(data, "reloadDeck").mockResolvedValue(true);
-    const clamp = vi.spyOn(focus, "clampToLoadedDeck");
-
+  it("the Reload Deck command reloads the deck", async () => {
+    const reload = vi.spyOn(data, "reloadDeck").mockResolvedValue(true);
     dispatcher.executeCommand("reloadDeck");
-
-    await vi.waitFor(() => expect(clamp).toHaveBeenCalled());
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
   });
 });
 

@@ -16,6 +16,8 @@ interface PendingRequest {
 
 export interface WorkerClientEvents {
   onStatus?: (status: DatabaseStatus) => void;
+  /** Another tab changed the data. */
+  onChange?: () => void;
   /** Whether any write waits for its answer. Called when that changes. */
   onSavingChange?: (isSaving: boolean) => void;
 }
@@ -34,6 +36,7 @@ export class WorkerClient {
     worker.addEventListener("message", ({ data }: MessageEvent<WorkerOutput>) => {
       this.hasStarted = true;
       if ("id" in data) this.onResponse(data);
+      else if (data.type === "changed") this.events.onChange?.();
       else this.events.onStatus?.(data.status);
     });
     worker.addEventListener("error", (event) => this.onWorkerError(event));

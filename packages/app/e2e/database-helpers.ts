@@ -39,6 +39,23 @@ export async function patchWorker(target: Page | BrowserContext, code: string): 
   });
 }
 
+/** Lets a tab lose the messages about changes, as a browser may do while the tab
+ * is frozen. `patch` is for `patchWorker`. */
+export const loseChangeMessages = {
+  patch: `
+    const listen = BroadcastChannel.prototype.addEventListener;
+    BroadcastChannel.prototype.addEventListener = function (type, listener) {
+      listen.call(this, type, (event) => {
+        if (!(self.losesChanges && event.data.type === "changed")) listener(event);
+      });
+    };`,
+  async set(page: Page, isLosing: boolean): Promise<void> {
+    await databaseWorker(page).evaluate((isLosing) => {
+      Object.assign(self, { losesChanges: isLosing });
+    }, isLosing);
+  },
+};
+
 export async function countDecks(page: Page): Promise<number> {
   return (await callDatabase(page, "getAllDecks")).length;
 }
@@ -61,16 +78,31 @@ export function leaderDeck(page: Page): Promise<string | undefined> {
   });
 }
 
-/** Keep the tab's database Worker busy until the tab is closed. */
-export async function hang(page: Page): Promise<void> {
+function databaseWorker(page: Page) {
   const worker = page.workers().find((worker) => worker.url().includes("db-worker"));
   if (!worker) throw new Error("The tab has no database worker");
-  // In a task of its own, so that the caller can wait for it to be under way.
-  await worker.evaluate(() => {
-    setTimeout(() => {
+  return worker;
+}
+
+/** Keep the tab's database Worker busy until the tab is closed. Returns once it
+ * is: a request sent before that would still be answered. */
+export async function hang(page: Page): Promise<void> {
+  const worker = databaseWorker(page);
+  const channel = "e2e:hanging";
+  await page.evaluate((channel) => {
+    const isHanging = new Promise((resolve) => {
+      new BroadcastChannel(channel).onmessage = resolve;
+    }).then(() => {});
+    Object.assign(window, { isHanging });
+  }, channel);
+  // Never settles, except by failing when the tab is closed.
+  worker
+    .evaluate((channel) => {
+      new BroadcastChannel(channel).postMessage(null);
       for (;;);
-    });
-  });
+    }, channel)
+    .catch(() => {});
+  await page.evaluate(() => (window as unknown as { isHanging: Promise<void> }).isHanging);
 }
 
 /** Pages of a headless browser are all visible, so pretend. */

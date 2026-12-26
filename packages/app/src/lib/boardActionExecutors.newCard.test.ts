@@ -32,9 +32,9 @@ describe("focus remembered before a new card", () => {
     await actions.executeColumnAction("createCard");
 
     expect(remember).toHaveBeenCalledTimes(1);
-    const [cardId, mode, cardIndex] = remember.mock.calls[0];
+    const [cardId, mode, previousCardId] = remember.mock.calls[0];
     expect(mode).toBe("column");
-    expect(cardIndex).toBe(1);
+    expect(previousCardId).toBe("c-0-b");
     expect(data.cardsByColumn["col-0"].some((card) => card.id === cardId)).toBe(true);
   });
 
@@ -47,8 +47,8 @@ describe("focus remembered before a new card", () => {
     await actions.executeCardAction(action);
 
     expect(remember).toHaveBeenCalledTimes(1);
-    const [, mode, cardIndex] = remember.mock.calls[0];
+    const [, mode, previousCardId] = remember.mock.calls[0];
     expect(mode).toBe("card");
-    expect(cardIndex).toBe(1);
+    expect(previousCardId).toBe("c-0-b");
   });
 });

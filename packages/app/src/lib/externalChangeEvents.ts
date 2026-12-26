@@ -7,22 +7,36 @@ interface ReporterStreamEvent {
   chunk?: string;
 }
 
+/** A reload waits for a pause in the changes, but not longer than the maximum. */
+const DEBOUNCE_MS = 250;
+const MAX_DELAY_MS = 1_000;
+
 interface ExternalChangeEventsOptions {
+  /** Subscribe to the changes the database backend itself reports, if it does. */
+  watchBackend?: (listener: () => void) => (() => void) | undefined;
   onExternalChange: () => void;
   onReporterStream: (event: ReporterStreamEvent) => void;
 }
 
-/** Owns Tauri event subscriptions and coalesces persisted-data change signals. */
+/** Owns the subscriptions to changes made outside this window (other processes
+ * on the desktop, other tabs in the browser) and coalesces their signals. */
 export class ExternalChangeEvents {
   private unlisten: Array<() => void> = [];
   private reloadTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the changes waiting for `reloadTimer` began to arrive. */
+  private burstStart = 0;
   private startGeneration = 0;
   private starting = false;
 
   constructor(private readonly options: ExternalChangeEventsOptions) {}
 
   async start(): Promise<void> {
-    if (!isTauri() || this.starting || this.unlisten.length > 0) return;
+    if (this.starting || this.unlisten.length > 0) return;
+    if (!isTauri()) {
+      const unwatch = this.options.watchBackend?.(() => this.requestExternalChange());
+      if (unwatch) this.unlisten = [unwatch];
+      return;
+    }
     this.starting = true;
     const generation = this.startGeneration;
 
@@ -87,10 +101,13 @@ export class ExternalChangeEvents {
   }
 
   requestExternalChange(): void {
+    const now = Date.now();
     if (this.reloadTimer) clearTimeout(this.reloadTimer);
+    else this.burstStart = now;
+    const remaining = Math.max(0, this.burstStart + MAX_DELAY_MS - now);
     this.reloadTimer = setTimeout(() => {
       this.reloadTimer = null;
       this.options.onExternalChange();
-    }, 250);
+    }, Math.min(DEBOUNCE_MS, remaining));
   }
 }

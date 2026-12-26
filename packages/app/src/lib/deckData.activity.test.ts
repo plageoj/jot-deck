@@ -12,6 +12,9 @@ vi.mock("#lib/db/index.ts", async () => {
 });
 
 const { DeckData } = await import("./deckData.svelte");
+const { FocusManager } = await import("./focusManager.svelte");
+
+const readSnapshot = mockBackend.getDeckSnapshot;
 
 const step = (kind: string): RestoreStep => ({ kind });
 
@@ -38,7 +41,7 @@ describe("DeckData activity", () => {
     delete mockBackend.restoreChanges;
     delete mockBackend.applyRestoreSteps;
     delete mockBackend.listActivity;
-    delete mockBackend.getDeckSnapshot;
+    mockBackend.getDeckSnapshot = readSnapshot;
   });
 
   const applied = (inverse: RestoreStep[], skipped = 0): RestoreStepsResult => ({
@@ -116,6 +119,25 @@ describe("DeckData activity", () => {
     expect(data.restoring).toBe(false);
   });
 
+  it("keeps focus on its card while a restore changes the board below the palette", async () => {
+    const focus = new FocusManager(data);
+    focus.handleFocusCard(0, 0);
+    focus.openActivity();
+    const cards = ["back", "card-1"].map((id) => makeCard(id, "col-active", { content: id }));
+    state.cardsByColumn.set("col-active", cards);
+    await data.restoreChanges(["c1"]);
+    expect(focus.focusedCardIndex).toBe(1);
+    focus.closePalette();
+    expect(focus.focusMode).toBe("card");
+
+    // Undoing it removes the card that focus is on by then.
+    focus.handleFocusCard(0, 0);
+    state.cardsByColumn.set("col-active", [cards[1]]);
+    applyRestoreSteps.mockResolvedValueOnce(applied([step("redo")]));
+    await data.history.undo();
+    expect([focus.focusedCardIndex, focus.focusMode]).toEqual([0, "card"]);
+  });
+
   it("names cards and columns on the board", () => {
     expect(data.boardLabel("card-1")).toBe("text");
     expect(data.boardLabel("col-active")).toBe("col-active-name");
@@ -137,7 +159,7 @@ describe("DeckData activity", () => {
     await data.refreshDeck();
     expect(data.rewrittenContent).toEqual({ r: "agent" });
 
-    delete mockBackend.getDeckSnapshot;
+    mockBackend.getDeckSnapshot = readSnapshot;
     await data.selectDeck(makeDeck("deck-2"));
     expect(data.rewrittenContent).toEqual({});
   });
