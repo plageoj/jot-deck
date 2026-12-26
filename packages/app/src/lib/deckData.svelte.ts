@@ -17,8 +17,17 @@ import { ReporterStreamController } from "./reporterStream";
 import { ExternalChangeEvents } from "./externalChangeEvents";
 import { CardEditSessions, type EditSession } from "./cardEditSessions";
 import type { ColumnRenameChanges } from "./columnRename";
+import { describeBinding } from "./keybindings";
 
 export type { EditSession };
+
+/** Something the user did to the board in this window. Writes by other
+ * processes are not reported. */
+export type BoardEvent =
+  | { type: "cardCreated"; cardId: string }
+  /** Saved with content; the editor may still be open. */
+  | { type: "cardSaved"; cardId: string }
+  | { type: "columnCreated"; columnId: string };
 
 const LAST_DECK_KEY = "jot-deck:last-deck-id";
 /** Shared `settings` key the MCP bridge reads to flag the `active` deck in
@@ -76,6 +85,11 @@ export class DeckData {
   // Set when a snapshot of currentDeck is committed. Use this — not
   // currentDeck — to drive logic that depends on the column list being ready.
   loadedDeckId = $state<string | null>(null);
+  /** True on the very first launch: no deck exists and none was ever opened.
+   * Deleting every deck later does not make it true again. */
+  isFirstLaunch = false;
+  /** Observer for the tutorial. */
+  onBoardEvent: ((event: BoardEvent) => void) | null = null;
   // Bumped by every deck load; only the latest load may commit its snapshot.
   // Session-only control state — never persisted.
   private deckLoadGeneration = 0;
@@ -106,6 +120,7 @@ export class DeckData {
       this.deckLoadError = null;
       this.decks = await this.db.getAllDecks();
       if (this.decks.length === 0) {
+        this.isFirstLaunch = this.getLastDeckId() === null;
         this.decks = [await this.createOnboardingDeck()];
       }
       if (this.decks.length > 0) {
@@ -130,6 +145,7 @@ export class DeckData {
    */
   private async createOnboardingDeck(): Promise<Deck> {
     const deck = await this.db.createDeck({ name: "Getting Started" });
+    const key = (sequence: string) => `\`${describeBinding({ sequence })}\``;
 
     const col1 = await this.db.createColumn({
       deck_id: deck.id,
@@ -158,7 +174,7 @@ export class DeckData {
     await this.db.createCard({
       column_id: col2.id,
       content:
-        "`h` / `l` — Move between columns\n`j` / `k` — Move between cards\n`i` or `Enter` — Edit a card\n`Ctrl+Enter` — Save & exit edit\n`Esc` — Discard & exit edit",
+        `\`h\` / \`l\` — Move between columns\n\`j\` / \`k\` — Move between cards\n\`i\` or \`Enter\` — Edit a card\n${key("Ctrl+Enter")} — Save & exit edit\n\`Esc\` — Discard & exit edit`,
     });
     await this.db.createCard({
       column_id: col2.id,
@@ -168,7 +184,7 @@ export class DeckData {
     await this.db.createCard({
       column_id: col2.id,
       content:
-        "`Ctrl+P` — Switch deck\n`Ctrl+Shift+P` — Command palette\n`g n` — Switch column\n`/` — Filter by tag",
+        `${key("Ctrl+P")} — Switch deck\n${key("Ctrl+Shift+P")} — Command palette\n\`g n\` — Switch column\n\`/\` — Filter by tag`,
     });
 
     await this.db.createCard({
@@ -179,7 +195,7 @@ export class DeckData {
     await this.db.createCard({
       column_id: col3.id,
       content:
-        "While editing, just type like a normal text editor.\n\n`Ctrl+Enter` saves and `Esc` discards — then navigate cards with `j` / `k`.\n\nPrefer Vim? Enable **Vim mode** in Settings.",
+        `While editing, just type like a normal text editor.\n\n${key("Ctrl+Enter")} saves and \`Esc\` discards — then navigate cards with \`j\` / \`k\`.\n\nPrefer Vim? Enable **Vim mode** in Settings.`,
     });
     await this.db.createCard({
       column_id: col3.id,
@@ -671,6 +687,7 @@ export class DeckData {
       this.columns = [...this.columns, col];
       this.cardsByColumn[col.id] = [];
       if (record) this.recordColumnCreate(col.id, generation);
+      this.onBoardEvent?.({ type: "columnCreated", columnId: col.id });
       return col;
     } catch (e) {
       this.error = `Failed to create column: ${e}`;
@@ -693,6 +710,7 @@ export class DeckData {
       // still recorded; the board catches up on the next successful load.
       await this.refreshDeck();
       if (record) this.recordColumnCreate(col.id, generation);
+      this.onBoardEvent?.({ type: "columnCreated", columnId: col.id });
       return col;
     } catch (e) {
       this.error = `Failed to create column: ${e}`;
@@ -735,7 +753,10 @@ export class DeckData {
   async createNewCard(columnId: string, position?: number): Promise<Card | null> {
     const generation = this.history.currentGeneration;
     const card = await this.createCard(columnId, "", position, false);
-    if (card) this.newCardGenerations.set(card.id, generation);
+    if (card) {
+      this.newCardGenerations.set(card.id, generation);
+      this.onBoardEvent?.({ type: "cardCreated", cardId: card.id });
+    }
     return card;
   }
 
@@ -816,6 +837,9 @@ export class DeckData {
           },
           generation,
         );
+      }
+      if (!isBlank(content)) {
+        this.onBoardEvent?.({ type: "cardSaved", cardId: session.cardId });
       }
       return true;
     } catch (e) {

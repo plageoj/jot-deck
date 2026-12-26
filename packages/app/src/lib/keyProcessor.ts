@@ -1,4 +1,11 @@
-import { type FocusMode, findAction, isValidPrefix } from "./keybindings";
+import {
+  type FocusMode,
+  findAction,
+  isMacSystemKey,
+  isValidPrefix,
+  toStoredSequence,
+} from "./keybindings";
+import { isMac } from "./platform";
 
 /** Modifier-only keys that never produce a sequence on their own. */
 const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta"]);
@@ -33,6 +40,24 @@ function isFunctionKey(key: string): boolean {
 }
 
 /**
+ * Normalize a Cmd (macOS) or Win / Super key press. On macOS, Cmd with a
+ * character or arrow key becomes `Meta+…`, which the binding lookup matches
+ * against `Ctrl+…` bindings. Everything else is null, i.e. left to the OS: the
+ * Win / Super key, the system's own Cmd keys, and Cmd with Ctrl or Option.
+ */
+function normalizeMetaKey(event: KeyboardEvent): string | null {
+  if (!isMac() || event.ctrlKey || event.altKey) return null;
+  const { key, shiftKey } = event;
+  const prefix = shiftKey ? "Meta+Shift+" : "Meta+";
+  if (key.startsWith("Arrow")) return prefix + key;
+  if (key.length !== 1) return null;
+  // macOS may report a lower-case letter for Cmd+Shift, so take the case from
+  // Shift rather than from the key.
+  const token = prefix + (shiftKey ? key.toUpperCase() : key.toLowerCase());
+  return isMacSystemKey(toStoredSequence(token)) ? null : token;
+}
+
+/**
  * Normalize a keyboard event into a key sequence string.
  * Returns null for modifier-only keys or unrecognized keys.
  */
@@ -41,10 +66,8 @@ export function normalizeKey(event: KeyboardEvent): string | null {
 
   if (MODIFIER_KEYS.has(key)) return null;
 
-  // Cmd/Win combos belong to the OS and browser (Cmd+c / Cmd+v copy and
-  // paste on macOS). There is no Meta token, so treating them as the bare key
-  // would run e.g. `c` on Cmd+c and cancel the native action.
-  if (event.metaKey) return null;
+  // Never fall through to the bare key: that would run e.g. `c` on Cmd+c.
+  if (event.metaKey) return normalizeMetaKey(event);
 
   const direct = DIRECT_KEYS[key];
   if (direct) return direct;

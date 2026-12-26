@@ -2,48 +2,53 @@
   import { onMount } from "svelte";
   import { isTauri } from "#lib/db/index.ts";
   import {
+    describeBinding,
     type FocusMode,
-    formatSequence,
+    formatBinding,
     getKeybindingsForMode,
     isBrowserReserved,
+    type KeyBinding,
     NATIVE_SHORTCUTS,
   } from "#lib/keybindings.ts";
 
   interface Props {
     mode: FocusMode;
+    onStartTutorial: () => void;
     onClose: () => void;
   }
 
-  let { mode, onClose }: Props = $props();
+  let { mode, onStartTutorial, onClose }: Props = $props();
   let dialogRef = $state<HTMLDialogElement | null>(null);
+  let bodyRef = $state<HTMLDivElement | null>(null);
 
   // In a browser, keys the browser keeps for itself are dimmed and listed
   // after the alternatives that do work there.
   const browser = !isTauri();
-  const desktopOnly = (seq: string) => browser && isBrowserReserved(seq);
+  type Key = Pick<KeyBinding, "sequence" | "ctrlOnly">;
+  const desktopOnly = (key: Key) => browser && isBrowserReserved(key.sequence);
 
   let groupedBindings = $derived.by(() => {
     const bindings = getKeybindingsForMode(mode);
-    const groups: { sequences: string[]; description: string }[] = [];
+    const groups: { keys: Key[]; description: string }[] = [];
     const actionIndex = new Map<string, number>();
 
     for (const b of bindings) {
       const existing = actionIndex.get(b.action);
       if (existing !== undefined) {
-        groups[existing].sequences.push(b.sequence);
+        groups[existing].keys.push(b);
       } else {
         actionIndex.set(b.action, groups.length);
-        groups.push({ sequences: [b.sequence], description: b.description });
+        groups.push({ keys: [b], description: b.description });
       }
     }
     for (const s of NATIVE_SHORTCUTS) {
       if (s.modes.includes(mode)) {
-        groups.push({ sequences: [s.sequence], description: s.description });
+        groups.push({ keys: [s], description: s.description });
       }
     }
     if (browser) {
       for (const group of groups) {
-        group.sequences.sort(
+        group.keys.sort(
           (a, b) => Number(desktopOnly(a)) - Number(desktopOnly(b)),
         );
       }
@@ -53,6 +58,8 @@
 
   onMount(() => {
     dialogRef?.showModal();
+    // Not the footer button: arrow keys scroll the list, and Enter does nothing.
+    bodyRef?.focus();
   });
 
   function handleBackdropClick(event: MouseEvent) {
@@ -90,19 +97,19 @@
         <span class="cheatsheet-hint">Press <kbd>Esc</kbd> to close</span>
       </div>
     </div>
-    <div class="cheatsheet-body">
+    <div bind:this={bodyRef} class="cheatsheet-body" tabindex="-1">
       <dl class="cheatsheet-list">
         {#each groupedBindings as group, index (index)}
           <div class="cheatsheet-item">
             <dt>
-              {#each group.sequences as seq, i}
+              {#each group.keys as key, i}
                 {#if i > 0}<span class="separator"> / </span>{/if}
-                {#if desktopOnly(seq)}
-                  <kbd class="unavailable" title="{seq} — Desktop only"
-                    >{formatSequence(seq)}</kbd
+                {#if desktopOnly(key)}
+                  <kbd class="unavailable" title="{describeBinding(key)} — Desktop only"
+                    >{formatBinding(key)}</kbd
                   >
                 {:else}
-                  <kbd title={seq}>{formatSequence(seq)}</kbd>
+                  <kbd title={describeBinding(key)}>{formatBinding(key)}</kbd>
                 {/if}
               {/each}
             </dt>
@@ -111,6 +118,9 @@
         {/each}
       </dl>
     </div>
+    <footer class="cheatsheet-footer">
+      <button type="button" onclick={onStartTutorial}>Take the tutorial</button>
+    </footer>
   </div>
 </dialog>
 
@@ -179,6 +189,22 @@
   .cheatsheet-body {
     overflow-y: auto;
     padding: 0.5rem 1rem;
+    outline: none;
+  }
+
+  .cheatsheet-footer {
+    padding: 0.5rem 1rem;
+    border-top: 1px solid var(--bg-tertiary);
+    text-align: right;
+  }
+
+  .cheatsheet-footer button {
+    border: none;
+    background: none;
+    color: var(--text);
+    font-size: 0.875rem;
+    text-decoration: underline;
+    cursor: pointer;
   }
 
   .cheatsheet-hints {

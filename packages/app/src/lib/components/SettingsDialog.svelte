@@ -21,11 +21,19 @@
     onReset: () => void;
     onOpenKeybindings: () => void;
     onOpenAbout: () => void;
+    onStartTutorial: () => void;
     onClose: () => void;
   }
 
-  let { settings, onUpdate, onReset, onOpenKeybindings, onOpenAbout, onClose }: Props =
-    $props();
+  let {
+    settings,
+    onUpdate,
+    onReset,
+    onOpenKeybindings,
+    onOpenAbout,
+    onStartTutorial,
+    onClose,
+  }: Props = $props();
 
   let dialogRef = $state<HTMLDialogElement | null>(null);
 
@@ -283,6 +291,16 @@
             >Remap, disable, or add keys. Defaults are listed in the cheatsheet
             (<kbd>?</kbd>).</span
           >
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h3>Help</h3>
+        <div class="row">
+          <button type="button" class="btn kb-open-btn" onclick={onStartTutorial}>
+            Start tutorial
+          </button>
+          <span class="hint">Learn the main keys by using them on the board.</span>
         </div>
       </section>
     </div>

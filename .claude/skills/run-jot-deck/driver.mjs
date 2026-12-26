@@ -119,7 +119,18 @@ async function enableVim(page) {
 async function main() {
   console.log(`[driver] flow=${flow} base=${BASE_URL} headful=${HEADFUL}`);
   const browser = await chromium.launch({ headless: !HEADFUL });
-  const page = await browser.newPage({ viewport: VIEWPORT });
+  // A remembered deck makes the app see a returning user; otherwise the
+  // first-launch tutorial prompt covers the board (same as playwright.config.ts).
+  const storageState = {
+    cookies: [],
+    origins: [
+      {
+        origin: new URL(BASE_URL).origin,
+        localStorage: [{ name: "jot-deck:last-deck-id", value: "returning-user" }],
+      },
+    ],
+  };
+  const page = await browser.newPage({ viewport: VIEWPORT, storageState });
 
   page.on("console", (m) => {
     if (m.type() === "error") console.log(`[page:error] ${m.text()}`);

@@ -52,7 +52,7 @@ Builds are not code-signed yet. Windows SmartScreen and macOS Gatekeeper will wa
 
 Jot Deck runs no AI of its own. It ships an MCP server (`jot-deck-mcp`) as a sidecar, so any MCP-capable client can work directly on your decks — no API keys, no second bill.
 
-1. In the app, open the Deck switcher (`Ctrl+P`) and choose **Copy MCP server config**.
+1. In the app, open the Deck switcher (`Ctrl+P`, or `⌘P` on macOS) and choose **Copy MCP server config**.
 2. Paste the snippet into your client's `mcpServers` config.
 
 ```json

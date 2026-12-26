@@ -32,7 +32,8 @@
 
   function handleKeydown(event: KeyboardEvent) {
     event.stopPropagation();
-    if (event.key === "Enter") {
+    // A focused button acts on Enter itself, so Cancel cancels.
+    if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       handleConfirm();
     }

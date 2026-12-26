@@ -57,6 +57,24 @@ describe("DeckData deck lifecycle", () => {
     expect(localStorage.getItem(focusKey("deck-doomed"))).toBeNull();
   });
 
+  it("is the first launch only when no deck was ever opened", async () => {
+    const first = new DeckData();
+    await first.init();
+    expect(first.isFirstLaunch).toBe(true);
+
+    // All decks deleted later: the onboarding deck comes back, the user is not new.
+    const returning = new DeckData();
+    await returning.init();
+    expect(returning.decks[0].name).toBe("Getting Started");
+    expect(returning.isFirstLaunch).toBe(false);
+
+    localStorage.clear();
+    state.decks = [makeDeck("deck-1")];
+    const existing = new DeckData();
+    await existing.init();
+    expect(existing.isFirstLaunch).toBe(false);
+  });
+
   it("creates a Getting Started deck with seed columns and cards when no decks exist", async () => {
     const createColumn = vi.spyOn(mockBackend, "createColumn").mockClear();
     const createCard = vi.spyOn(mockBackend, "createCard").mockClear();
@@ -823,6 +841,23 @@ describe("DeckData new cards", () => {
     await data.history.undo();
     expect(state.deleteCardCalls).toEqual([card.id]);
     expect(data.history.canUndo).toBe(false);
+  });
+
+  it("reports what the user did to the board", async () => {
+    const onBoardEvent = vi.fn();
+    data.onBoardEvent = onBoardEvent;
+    const { card, session } = await editNewCard();
+    await data.saveCardEdit(session, "  ");
+    await data.saveCardEdit(session, "idea", true);
+    const appended = await data.createColumn();
+    const inserted = await data.createColumnAtPosition(0);
+    await data.refreshDeck();
+    expect(onBoardEvent.mock.calls.map(([event]) => event)).toEqual([
+      { type: "cardCreated", cardId: card.id },
+      { type: "cardSaved", cardId: card.id },
+      { type: "columnCreated", columnId: appended!.id },
+      { type: "columnCreated", columnId: inserted!.id },
+    ]);
   });
 
   it("keeps a new card once it has been saved with content", async () => {

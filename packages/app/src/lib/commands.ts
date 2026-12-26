@@ -38,6 +38,7 @@ export const COMMANDS: Command[] = [
   { id: "toggle-theme", label: "Toggle Theme", action: "toggleTheme" },
   { id: "keybindings", label: "Customize Keybindings", action: "showKeybindings" },
   { id: "shortcuts", label: "Keyboard Shortcuts", fixedShortcut: "?", action: "showShortcuts" },
+  { id: "tutorial", label: "Tutorial", action: "startTutorial" },
   { id: "check-updates", label: "Check for Updates", action: "checkForUpdates" },
   { id: "about", label: "About Jot Deck", action: "showAbout" },
 ];

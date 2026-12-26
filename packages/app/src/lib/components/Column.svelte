@@ -216,7 +216,7 @@
   });
 </script>
 
-<div class="column" class:focused role="button" tabindex="-1" onclick={handleColumnClick} ondblclick={handleColumnDblClick} onkeydown={() => {}}>
+<div class="column" class:focused data-column-id={column.id} role="button" tabindex="-1" onclick={handleColumnClick} ondblclick={handleColumnDblClick} onkeydown={() => {}}>
   <div class="column-header" class:focused={columnFocused} class:current={focused && !columnFocused}>
     <span class="column-title">
       {#if columnNumber !== undefined && columnNumber >= 1 && columnNumber <= 9}

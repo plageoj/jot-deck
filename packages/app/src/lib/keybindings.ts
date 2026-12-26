@@ -1,3 +1,5 @@
+import { isMac } from "./platform";
+
 export type FocusMode = "column" | "card" | "edit" | "command";
 
 export interface KeyBinding {
@@ -5,6 +7,8 @@ export interface KeyBinding {
   action: string;
   modes: FocusMode[];
   description: string;
+  /** On macOS, `Ctrl+` in the sequence means Ctrl only; Cmd does not stand in for it. */
+  ctrlOnly?: boolean;
 }
 
 export const DEFAULT_KEYBINDINGS: KeyBinding[] = [
@@ -48,9 +52,9 @@ export const DEFAULT_KEYBINDINGS: KeyBinding[] = [
   { sequence: "Ctrl+ArrowUp", action: "goFirst", modes: ["card"], description: "Go to first" },
   { sequence: "G", action: "goLast", modes: ["card"], description: "Go to last" },
   { sequence: "Ctrl+ArrowDown", action: "goLast", modes: ["card"], description: "Go to last" },
-  { sequence: "Ctrl+u", action: "scrollHalfPageUp", modes: ["card"], description: "Half page up" },
+  { sequence: "Ctrl+u", action: "scrollHalfPageUp", modes: ["card"], description: "Half page up", ctrlOnly: true },
   { sequence: "PageUp", action: "scrollHalfPageUp", modes: ["card"], description: "Half page up" },
-  { sequence: "Ctrl+d", action: "scrollHalfPageDown", modes: ["card"], description: "Half page down" },
+  { sequence: "Ctrl+d", action: "scrollHalfPageDown", modes: ["card"], description: "Half page down", ctrlOnly: true },
   { sequence: "PageDown", action: "scrollHalfPageDown", modes: ["card"], description: "Half page down" },
   { sequence: "Escape", action: "exitToColumn", modes: ["card"], description: "Back to column focus" },
 
@@ -117,7 +121,8 @@ export const DEFAULT_KEYBINDINGS: KeyBinding[] = [
   // Common - Undo / Redo
   { sequence: "u", action: "undo", modes: ["column", "card"], description: "Undo" },
   { sequence: "Ctrl+z", action: "undo", modes: ["column", "card"], description: "Undo" },
-  { sequence: "Ctrl+r", action: "redo", modes: ["column", "card"], description: "Redo" },
+  // Vim's redo key; macOS has Cmd+Shift+Z, and Cmd+R reloads in a browser.
+  { sequence: "Ctrl+r", action: "redo", modes: ["column", "card"], description: "Redo", ctrlOnly: true },
   { sequence: "Ctrl+Shift+Z", action: "redo", modes: ["column", "card"], description: "Redo" },
 
   // Common - Trash
@@ -225,7 +230,10 @@ function resolveWithSignatures(
     if (Object.hasOwn(overrides, signature)) {
       const seq = overrides[signature];
       if (seq === null || seq === "") continue; // disabled
-      resolved.push({ ...binding, sequence: seq, signature, customized: true });
+      // `ctrlOnly` describes the default key, not the action: once moved to
+      // another key, the binding follows the general Cmd rule.
+      const ctrlOnly = binding.ctrlOnly && seq === binding.sequence;
+      resolved.push({ ...binding, sequence: seq, ctrlOnly, signature, customized: true });
     } else {
       resolved.push({ ...binding, signature, customized: false });
     }
@@ -257,6 +265,7 @@ function toKeyBinding(b: ResolvedBinding): KeyBinding {
     action: b.action,
     modes: b.modes,
     description: b.description,
+    ...(b.ctrlOnly && { ctrlOnly: true }),
   };
 }
 
@@ -347,12 +356,61 @@ export function setKeybindingOverrides(
 }
 
 /**
+ * Whether a stored sequence uses a key whose Cmd form belongs to macOS: Quit,
+ * Close window, Hide, Minimize.
+ */
+export function isMacSystemKey(sequence: string): boolean {
+  return /Ctrl\+(?:Shift\+)?[qwhm]/i.test(sequence);
+}
+
+/** Whether Cmd stands in for Ctrl in this binding on macOS. */
+function acceptsCmd(binding: Pick<KeyBinding, "sequence" | "ctrlOnly">): boolean {
+  return !binding.ctrlOnly && !isMacSystemKey(binding.sequence);
+}
+
+/**
+ * The form a pressed sequence is stored in. `normalizeKey` reports Cmd as
+ * `Meta+` on macOS; bindings are always written with `Ctrl+`, so the same
+ * customization works on every platform.
+ */
+export function toStoredSequence(pressed: string): string {
+  return pressed.replaceAll("Meta+", "Ctrl+");
+}
+
+/** Whether `binding` can be typed with the modifiers used in `pressed`. */
+function modifiersMatch(binding: KeyBinding, pressed: string): boolean {
+  return !pressed.includes("Meta+") || acceptsCmd(binding);
+}
+
+/**
+ * A stored sequence with the case of each Ctrl+letter taken from Shift, as
+ * `normalizeKey` reports it for Cmd. Recording with Caps Lock on stores
+ * `Ctrl+E` for an unshifted key, which Cmd would otherwise never match.
+ */
+function cmdForm(sequence: string): string {
+  return sequence.replace(KEY_TOKEN, (token) => {
+    if (!/^Ctrl\+(?:Shift\+)?\p{L}$/u.test(token)) return token;
+    const letter = token.slice(-1);
+    return (
+      token.slice(0, -1) +
+      (token.includes("Shift+") ? letter.toUpperCase() : letter.toLowerCase())
+    );
+  });
+}
+
+/**
  * Find the action for a given key sequence and focus mode
  */
 export function findAction(sequence: string, mode: FocusMode): string | null {
-  const binding = lookupBindings.find(
-    (b) => b.sequence === sequence && b.modes.includes(mode)
+  const stored = toStoredSequence(sequence);
+  const candidates = lookupBindings.filter(
+    (b) => b.modes.includes(mode) && modifiersMatch(b, sequence)
   );
+  const binding =
+    candidates.find((b) => b.sequence === stored) ??
+    (sequence.includes("Meta+")
+      ? candidates.find((b) => cmdForm(b.sequence) === stored)
+      : undefined);
   return binding?.action ?? null;
 }
 
@@ -360,12 +418,13 @@ export function findAction(sequence: string, mode: FocusMode): string | null {
  * Check if the given sequence is a valid prefix for any keybinding
  */
 export function isValidPrefix(sequence: string, mode: FocusMode): boolean {
-  return activeBindings.some(
-    (b) =>
-      b.sequence.startsWith(sequence) &&
-      b.sequence !== sequence &&
-      b.modes.includes(mode)
-  );
+  const stored = toStoredSequence(sequence);
+  const withCmd = sequence.includes("Meta+");
+  return activeBindings.some((b) => {
+    if (!b.modes.includes(mode) || !modifiersMatch(b, sequence)) return false;
+    const candidate = withCmd ? cmdForm(b.sequence) : b.sequence;
+    return candidate.startsWith(stored) && candidate !== stored;
+  });
 }
 
 /** One pressed key of a stored sequence, modifiers included (`Ctrl+p`, `ArrowLeft`, `g`). */
@@ -400,31 +459,29 @@ export function getKeybindingsForMode(mode: FocusMode): KeyBinding[] {
 }
 
 /**
- * The key sequence shown as an action's shortcut in hints and the command
+ * The binding shown as an action's shortcut in hints and the command
  * palette: the first effective binding in any of `modes`, with the user's
  * customizations first. A binding that typing its key would not run is
  * skipped, as is a browser-reserved key when `inBrowser` (the page never sees
  * it). `null` when no key reaches the action.
  */
-export function shortcutFor(
+export function findShortcut(
   action: string,
   modes: FocusMode[] = ["column", "card"],
   { inBrowser = false }: { inBrowser?: boolean } = {},
-): string | null {
+): KeyBinding | null {
   const binding = lookupBindings.find(
     (b) =>
       b.action === action &&
       !(inBrowser && isBrowserReserved(b.sequence)) &&
       b.modes.some((m) => modes.includes(m) && reaches(b.sequence, m, action))
   );
-  return binding?.sequence ?? null;
+  return binding ?? null;
 }
 
 /**
  * How key sequences read on screen. Stored sequences always keep the key names
- * (`Ctrl+Shift+ArrowLeft`); only the display goes through a label set, so a
- * platform-specific set (e.g. macOS: `⌘` / `⌥` / `⌃` / `⇧`, no joiner) can be
- * added later without touching bindings or the key processor.
+ * (`Ctrl+Shift+ArrowLeft`); only the display goes through a label set.
  */
 export interface KeyLabels {
   /** Label per modifier name (`Ctrl`, `Shift`, `Alt`, `Meta`); unlisted ones show as named. */
@@ -447,6 +504,13 @@ export const DEFAULT_KEY_LABELS: KeyLabels = {
   },
 };
 
+/** macOS labels for bindings that accept Cmd: the stored `Ctrl` reads as `⌘`. */
+const MAC_KEY_LABELS: KeyLabels = {
+  modifiers: { Ctrl: "⌘", Shift: "⇧", Alt: "⌥" },
+  modifierJoiner: "",
+  keys: DEFAULT_KEY_LABELS.keys,
+};
+
 /** One token of a stored sequence: a modifier prefix, a named key, or a single character. */
 const SEQUENCE_TOKEN =
   /(Ctrl|Shift|Alt|Meta)\+|Arrow(?:Left|Right|Up|Down)|Escape|Enter|Delete|PageUp|PageDown|F\d{1,2}|./gu;
@@ -461,6 +525,22 @@ export function formatSequence(
       ? (labels.modifiers[modifier] ?? modifier) + labels.modifierJoiner
       : (labels.keys[token] ?? token),
   );
+}
+
+type DisplayedKey = Pick<KeyBinding, "sequence" | "ctrlOnly">;
+
+function keyLabelsFor(binding: DisplayedKey): KeyLabels {
+  return isMac() && acceptsCmd(binding) ? MAC_KEY_LABELS : DEFAULT_KEY_LABELS;
+}
+
+/** A binding's key as the current platform writes it: `Ctrl+p`, or `⌘p` on macOS. */
+export function formatBinding(binding: DisplayedKey): string {
+  return formatSequence(binding.sequence, keyLabelsFor(binding));
+}
+
+/** Like `formatBinding`, but naming keys instead of using symbols (`ArrowLeft`), for tooltips. */
+export function describeBinding(binding: DisplayedKey): string {
+  return formatSequence(binding.sequence, { ...keyLabelsFor(binding), keys: {} });
 }
 
 /**
@@ -479,6 +559,8 @@ export interface KeybindingConflict {
   severity: "error" | "warn";
   /** The conflicting binding's key sequence. */
   sequence: string;
+  /** The conflicting binding's `ctrlOnly`, for display. */
+  ctrlOnly?: boolean;
   /** Human-readable description of the conflicting binding. */
   description: string;
 }
@@ -522,6 +604,7 @@ export function findKeybindingConflicts(
       conflicts.push({
         severity: "error",
         sequence: b.sequence,
+        ctrlOnly: b.ctrlOnly,
         description: b.description,
       });
     } else if (
@@ -531,6 +614,7 @@ export function findKeybindingConflicts(
       conflicts.push({
         severity: "warn",
         sequence: b.sequence,
+        ctrlOnly: b.ctrlOnly,
         description: b.description,
       });
     }

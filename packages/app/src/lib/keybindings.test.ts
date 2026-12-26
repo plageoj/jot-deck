@@ -1,11 +1,11 @@
 import { describe, it, expect, afterEach } from "vitest";
 import {
   findAction,
+  findShortcut,
   isValidPrefix,
   getKeybindingsForMode,
   resolveKeybindings,
   setKeybindingOverrides,
-  shortcutFor,
   signatureOf,
   findKeybindingConflicts,
   getKnownActions,
@@ -17,6 +17,9 @@ import {
   type KeyLabels,
 } from "./keybindings";
 import { COMMANDS } from "./commands";
+
+const shortcutFor = (...args: Parameters<typeof findShortcut>): string | null =>
+  findShortcut(...args)?.sequence ?? null;
 
 describe("findAction", () => {
   it("should find single-key action in column mode", () => {
