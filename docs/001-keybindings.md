@@ -20,7 +20,6 @@
 | **Card** | カードにフォーカス。カード単位の操作を行う。 |
 | **Edit** | カードの本文を編集中。 |
 | **Command** | コマンドパレットを表示中。閉じると元のフォーカスへ戻る。 |
-| **Tutorial** | （未実装）下層のフォーカスに重なる一時レイヤー（`006-tutorial.md` §4.2）。 |
 
 ```mermaid
 stateDiagram-v2
@@ -34,6 +33,8 @@ stateDiagram-v2
     Command --> Column : Escape
     Command --> Card : Escape
 ```
+
+**チュートリアル:** フォーカスモードではなく、ボードに重なるレイヤーとする。コーチマークに DOM のフォーカスがある間だけキーを受け取る（`006-tutorial.md` §3）。
 
 **ストリーム中のカード:** Reporter が書き込み中のカード（`007-reporter-protocol.md` §7）は、そのカードだけが read-only になる。複数のカードが同時にストリームし得るため、グローバルなフォーカスモードにはしない。
 

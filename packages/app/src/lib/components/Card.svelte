@@ -132,6 +132,7 @@
   class:editing={editing && !streaming}
   class:dimmed
   class:streaming
+  data-card-id={card.id}
   role="button"
   tabindex={focused ? 0 : -1}
   onclick={handleClick}

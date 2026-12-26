@@ -13,11 +13,13 @@
 
   interface Props {
     mode: FocusMode;
+    onStartTutorial: () => void;
     onClose: () => void;
   }
 
-  let { mode, onClose }: Props = $props();
+  let { mode, onStartTutorial, onClose }: Props = $props();
   let dialogRef = $state<HTMLDialogElement | null>(null);
+  let bodyRef = $state<HTMLDivElement | null>(null);
 
   // In a browser, keys the browser keeps for itself are dimmed and listed
   // after the alternatives that do work there.
@@ -56,6 +58,8 @@
 
   onMount(() => {
     dialogRef?.showModal();
+    // Not the footer button: arrow keys scroll the list, and Enter does nothing.
+    bodyRef?.focus();
   });
 
   function handleBackdropClick(event: MouseEvent) {
@@ -93,7 +97,7 @@
         <span class="cheatsheet-hint">Press <kbd>Esc</kbd> to close</span>
       </div>
     </div>
-    <div class="cheatsheet-body">
+    <div bind:this={bodyRef} class="cheatsheet-body" tabindex="-1">
       <dl class="cheatsheet-list">
         {#each groupedBindings as group, index (index)}
           <div class="cheatsheet-item">
@@ -114,6 +118,9 @@
         {/each}
       </dl>
     </div>
+    <footer class="cheatsheet-footer">
+      <button type="button" onclick={onStartTutorial}>Take the tutorial</button>
+    </footer>
   </div>
 </dialog>
 
@@ -182,6 +189,22 @@
   .cheatsheet-body {
     overflow-y: auto;
     padding: 0.5rem 1rem;
+    outline: none;
+  }
+
+  .cheatsheet-footer {
+    padding: 0.5rem 1rem;
+    border-top: 1px solid var(--bg-tertiary);
+    text-align: right;
+  }
+
+  .cheatsheet-footer button {
+    border: none;
+    background: none;
+    color: var(--text);
+    font-size: 0.875rem;
+    text-decoration: underline;
+    cursor: pointer;
   }
 
   .cheatsheet-hints {

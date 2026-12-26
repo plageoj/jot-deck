@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const baseURL = "http://localhost:1420";
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -10,7 +12,18 @@ export default defineConfig({
   // Increased timeout for demo tests
   timeout: 120000,
   use: {
-    baseURL: "http://localhost:1420",
+    baseURL,
+    // A remembered deck makes the app see a returning user, so the first-launch
+    // tutorial prompt stays out of the way. tutorial.spec.ts clears this.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: baseURL,
+          localStorage: [{ name: "jot-deck:last-deck-id", value: "returning-user" }],
+        },
+      ],
+    },
     trace: "on-first-retry",
     // Enable video recording for demos
     video: "on",
@@ -28,7 +41,7 @@ export default defineConfig({
   // Run the dev server before tests
   webServer: {
     command: "pnpm dev",
-    url: "http://localhost:1420",
+    url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120000,
   },

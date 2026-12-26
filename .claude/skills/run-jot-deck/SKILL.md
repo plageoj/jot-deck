@@ -142,6 +142,9 @@ pnpm --filter app check       # svelte-check — 0 errors, 0 warnings expected
 
 ## Gotchas
 
+- **A first launch opens the tutorial prompt over the board.** The driver and
+  `playwright.config.ts` seed `jot-deck:last-deck-id` in localStorage so the app
+  sees a returning user. In your own script, do the same or press `Escape` first.
 - **New cards open ready to type — do NOT press `i` first.** Sending `i` inserts a
   literal "i" at the start of the card.
 - **Shifted letter keys must be written uppercase in Playwright.** The app

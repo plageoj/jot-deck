@@ -10,6 +10,17 @@ import {
 
 export type ThemeMode = "auto" | "dark" | "light";
 
+/** Progress of the interactive tutorial (docs/006-tutorial.md). */
+export interface TutorialState {
+  /** The first-launch prompt has been answered. */
+  prompted: boolean;
+  completed: boolean;
+  /** 1-based step to resume from; 0 when no run was left unfinished. */
+  lastStep: number;
+  /** Version of the steps `lastStep` and `completed` refer to. */
+  version: number;
+}
+
 export interface SettingsState {
   theme: ThemeMode;
   fontFamily: string;
@@ -28,6 +39,7 @@ export interface SettingsState {
    * Appended to the resolved defaults by `resolveKeybindings`.
    */
   customKeybindings: KeyBinding[];
+  tutorial: TutorialState;
 }
 
 export const SETTINGS_DB_KEY = "app";
@@ -42,6 +54,7 @@ export const DEFAULT_SETTINGS: SettingsState = {
   vimEnabled: false,
   keybindingOverrides: {},
   customKeybindings: [],
+  tutorial: { prompted: false, completed: false, lastStep: 0, version: 0 },
 };
 
 /**
@@ -99,6 +112,17 @@ function coerceCustomKeybindings(value: unknown): KeyBinding[] {
     });
   }
   return result;
+}
+
+function coerceTutorial(value: unknown): TutorialState {
+  const raw = (value && typeof value === "object" ? value : {}) as Partial<TutorialState>;
+  const count = (n: unknown) => (Number.isInteger(n) && (n as number) > 0 ? (n as number) : 0);
+  return {
+    prompted: raw.prompted === true,
+    completed: raw.completed === true,
+    lastStep: count(raw.lastStep),
+    version: count(raw.version),
+  };
 }
 
 export const FONT_FAMILY_PRESETS = [
@@ -173,6 +197,7 @@ export function deserializeSettings(raw: string | null): SettingsState {
         : DEFAULT_SETTINGS.vimEnabled,
     keybindingOverrides: coerceKeybindingOverrides(parsed.keybindingOverrides),
     customKeybindings: coerceCustomKeybindings(parsed.customKeybindings),
+    tutorial: coerceTutorial(parsed.tutorial),
   };
 }
 
@@ -331,8 +356,9 @@ export class SettingsStore {
     void this.persist();
   }
 
+  /** Restore every preference. Tutorial progress is not a preference, so it stays. */
   reset() {
-    this.state = { ...DEFAULT_SETTINGS };
+    this.state = { ...DEFAULT_SETTINGS, tutorial: this.state.tutorial };
     this.applyKeybindings();
     void this.persist();
   }
