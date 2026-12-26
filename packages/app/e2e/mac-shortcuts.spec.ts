@@ -35,6 +35,7 @@ test.describe("Cmd shortcuts on macOS", () => {
     await expect(page.locator(".cm-editor")).toHaveCount(0);
     await expect(page.locator(".card-content")).toHaveText("Anchor card");
 
+    await page.evaluate(() => navigator.clipboard.writeText("not copied yet"));
     await page.keyboard.press("Meta+c");
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))

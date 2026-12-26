@@ -123,6 +123,28 @@ describe("bindings reached with Cmd", () => {
     expect(findAction("Meta+kd", "column")).toBe("newDeck");
   });
 
+  it("matches bindings recorded with Caps Lock on", () => {
+    const add = (sequence: string, action: string): KeyBinding => ({
+      sequence,
+      action,
+      modes: ["column"],
+      description: "",
+    });
+    setKeybindingOverrides({}, [
+      add("Ctrl+E", "newDeck"),
+      add("Ctrl+Shift+j", "undo"),
+      add("Ctrl+Kd", "redo"),
+    ]);
+    expect(findAction("Meta+e", "column")).toBe("newDeck");
+    expect(findAction("Meta+Shift+J", "column")).toBe("undo");
+    expect(isValidPrefix("Meta+k", "column")).toBe(true);
+    expect(findAction("Meta+kd", "column")).toBe("redo");
+    // Ctrl keeps telling the two apart, and an exact match wins for Cmd.
+    expect(findAction("Ctrl+e", "column")).toBeNull();
+    setKeybindingOverrides({}, [add("Ctrl+E", "newDeck"), add("Ctrl+e", "undo")]);
+    expect(findAction("Meta+e", "column")).toBe("undo");
+  });
+
   it("limits the Ctrl-only rule to the default key", () => {
     const signature = signatureOf(defaultBinding("Ctrl+d"));
     setKeybindingOverrides({ [signature]: "Ctrl+j" });
@@ -227,6 +249,22 @@ describe("ActionDispatcher with Cmd", () => {
     await Promise.resolve();
     expect(writeText).not.toHaveBeenCalled();
     expect(boardState.cardsByColumn.get("col-0")).toHaveLength(2);
+  });
+
+  it("leaves selected text to the OS on an empty or failed deck", () => {
+    setKeybindingOverrides({}, [
+      { sequence: "Ctrl+c", action: "showDeckPalette", modes: ["column"], description: "" },
+    ]);
+    selectText();
+    data.columns = [];
+    expect(press(cmd("c"))).toBe(false);
+    data.deckLoadError = "failed";
+    expect(press(cmd("c"))).toBe(false);
+    expect(focus.activePalette).toBeNull();
+
+    document.getSelection()?.removeAllRanges();
+    expect(press(cmd("c"))).toBe(true);
+    expect(focus.activePalette).toBe("deck");
   });
 
   it("Ctrl+c still copies the card when text is selected", () => {

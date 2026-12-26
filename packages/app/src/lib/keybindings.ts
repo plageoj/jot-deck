@@ -354,13 +354,34 @@ function modifiersMatch(binding: KeyBinding, pressed: string): boolean {
 }
 
 /**
+ * A stored sequence with the case of each Ctrl+letter taken from Shift, as
+ * `normalizeKey` reports it for Cmd. Recording with Caps Lock on stores
+ * `Ctrl+E` for an unshifted key, which Cmd would otherwise never match.
+ */
+function cmdForm(sequence: string): string {
+  return sequence.replace(KEY_TOKEN, (token) => {
+    if (!/^Ctrl\+(?:Shift\+)?\p{L}$/u.test(token)) return token;
+    const letter = token.slice(-1);
+    return (
+      token.slice(0, -1) +
+      (token.includes("Shift+") ? letter.toUpperCase() : letter.toLowerCase())
+    );
+  });
+}
+
+/**
  * Find the action for a given key sequence and focus mode
  */
 export function findAction(sequence: string, mode: FocusMode): string | null {
   const stored = toStoredSequence(sequence);
-  const binding = lookupBindings.find(
-    (b) => b.sequence === stored && b.modes.includes(mode) && modifiersMatch(b, sequence)
+  const candidates = lookupBindings.filter(
+    (b) => b.modes.includes(mode) && modifiersMatch(b, sequence)
   );
+  const binding =
+    candidates.find((b) => b.sequence === stored) ??
+    (sequence.includes("Meta+")
+      ? candidates.find((b) => cmdForm(b.sequence) === stored)
+      : undefined);
   return binding?.action ?? null;
 }
 
@@ -369,13 +390,12 @@ export function findAction(sequence: string, mode: FocusMode): string | null {
  */
 export function isValidPrefix(sequence: string, mode: FocusMode): boolean {
   const stored = toStoredSequence(sequence);
-  return activeBindings.some(
-    (b) =>
-      b.sequence.startsWith(stored) &&
-      b.sequence !== stored &&
-      b.modes.includes(mode) &&
-      modifiersMatch(b, sequence)
-  );
+  const withCmd = sequence.includes("Meta+");
+  return activeBindings.some((b) => {
+    if (!b.modes.includes(mode) || !modifiersMatch(b, sequence)) return false;
+    const candidate = withCmd ? cmdForm(b.sequence) : b.sequence;
+    return candidate.startsWith(stored) && candidate !== stored;
+  });
 }
 
 /** One pressed key of a stored sequence, modifiers included (`Ctrl+p`, `ArrowLeft`, `g`). */
