@@ -102,6 +102,16 @@ describe("KeybindingsDialog remap", () => {
     expect(screen.getByText("⌘e")).toBeTruthy();
   });
 
+  it("shows Ctrl when a Ctrl-only key is recorded again with Cmd", async () => {
+    renderOn("MacIntel");
+    await fireEvent.click(screen.getByText("Ctrl+u"));
+    const box = captureBox();
+    await fireEvent.keyDown(box, { key: "u", metaKey: true });
+    expect(box.textContent?.trim()).toBe("Ctrl+u");
+    await fireEvent.click(screen.getByTitle("Apply"));
+    expect(screen.getByText("Ctrl+u")).toBeTruthy();
+  });
+
   it("leaves the key as it was on Escape", async () => {
     renderOn("MacIntel");
     await fireEvent.click(screen.getByText("⌘n"));
