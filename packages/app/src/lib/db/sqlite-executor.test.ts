@@ -1,7 +1,7 @@
 import type { Database } from "@sqlite.org/sqlite-wasm";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { OperationName } from "./db-protocol";
-import { SqliteExecutor } from "./sqlite-executor";
+import { SqliteExecutor, UnsettledWriteError } from "./sqlite-executor";
 import { openMemoryDatabase } from "./sqlite-open";
 import type { Card, Column, Deck } from "../types";
 
@@ -71,6 +71,51 @@ describe("SqliteExecutor transactions", () => {
       "Deck not found: missing",
     );
     expect(executor.execute("createDeck", [{ name: "Next" }])).toMatchObject({ name: "Next" });
+  });
+});
+
+describe("SqliteExecutor.executeOnce", () => {
+  const key = (number: number) => ({ clientId: "tab", number });
+  const createDeck = (number: number, name: string) =>
+    executor.executeOnce(key(number), "createDeck", [{ name }]);
+  const deckNames = () => db.selectValues("SELECT name FROM decks ORDER BY rowid");
+
+  it("answers a repeated write with its recorded outcome", () => {
+    const outcome = createDeck(1, "Once");
+    expect(outcome).toMatchObject({ ok: true, value: { name: "Once" } });
+    // Whoever has the database open by then.
+    executor = new SqliteExecutor(db);
+    expect(createDeck(1, "Once")).toEqual(outcome);
+    expect(createDeck(2, "Next")).toMatchObject({ ok: true });
+    expect(createDeck(1, "Once")).toBeNull();
+    expect(deckNames()).toEqual(["Once", "Next"]);
+  });
+
+  it("numbers the writes of each client on their own", () => {
+    createDeck(1, "A");
+    executor.executeOnce({ clientId: "other", number: 1 }, "createDeck", [{ name: "B" }]);
+    executor.forgetClientsExcept(["other"]);
+    expect(deckNames()).toEqual(["A", "B"]);
+    expect(db.selectValues("SELECT client_id FROM applied_writes")).toEqual(["other"]);
+  });
+
+  it("gives no outcome, and stores nothing, while it cannot record one", () => {
+    failOn("INSERT ON applied_writes");
+    expect(() => createDeck(1, "Lost")).toThrow(UnsettledWriteError);
+    expect(() => createDeck(1, "Lost")).toThrow("injected");
+    expect(deckNames()).toEqual([]);
+    db.exec("DROP TRIGGER fail");
+    expect(createDeck(1, "Again")).toMatchObject({ ok: true });
+    expect(deckNames()).toEqual(["Again"]);
+  });
+
+  it("gives no outcome while it cannot tell whether the write ran before", () => {
+    createDeck(1, "Once");
+    db.exec("ALTER TABLE applied_writes RENAME TO unreadable");
+    expect(() => createDeck(1, "Once")).toThrow(UnsettledWriteError);
+    db.exec("ALTER TABLE unreadable RENAME TO applied_writes");
+    expect(createDeck(1, "Once")).toMatchObject({ ok: true });
+    expect(deckNames()).toEqual(["Once"]);
   });
 });
 

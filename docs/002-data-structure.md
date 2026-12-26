@@ -12,7 +12,7 @@ Deck (1) ─────< Column (n) ─────< Card (n)
 
 ### 1.2 属性
 
-スキーマは `crates/core/db.rs`、各フィールドの意味は `crates/core/models.rs` にある。複数の層にまたがる規則だけをここに記す。
+スキーマは `crates/core/db.rs`（ブラウザ実行時は `packages/app/src/lib/db/sqlite-schema.ts`。`010-web-app.md` §4）、各フィールドの意味は `crates/core/models.rs` にある。複数の層にまたがる規則だけをここに記す。
 
 * **position:** 生存している兄弟の中で、0 始まりの欠番なし連番を保つ。GUI が表示上の index をそのまま position として送るため。
 * **Column の `description`:** 140 字以内で改行を含まない。GUI・MCP・Reporter のどこから更新しても同じ上限が効く。Undo / Redo は以前あった値を戻すだけなので上限を課さない。
@@ -23,7 +23,7 @@ Deck (1) ─────< Column (n) ─────< Card (n)
 
 ## 2. 論理削除と物理削除
 
-* 削除は論理削除（`deleted_at`）とし、ゴミ箱から復元できる。30 日後に物理削除する。
+* 削除は論理削除（`deleted_at`）とし、ゴミ箱から復元できる。30 日後に物理削除する（Rust 側は `crates/core/cleanup.rs`、ブラウザ実行時は `sqlite-cleanup.ts`）。
 * Column を削除すると所属する Card も連動して削除し、Column の復元で一緒に戻す。先に単体で削除されていた Card は、Column を復元しても戻さない。
 * 例外として、新規作成して空のまま編集を終えた Card は、その場で物理削除する。
 

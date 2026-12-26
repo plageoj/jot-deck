@@ -1,14 +1,51 @@
 import type { Database } from "@sqlite.org/sqlite-wasm";
 
 /**
- * Create the browser database's schema. It matches the Rust core's, except that
- * tables only external writes use (idempotency_keys, change_history) are absent.
+ * The steps that build the browser database, oldest first. `user_version`
+ * counts the steps a database has been through. Databases saved by earlier
+ * versions of the app are still around, so only ever append a step.
  */
-export function createSchema(db: Database): void {
-  // Enable foreign keys
-  db.exec("PRAGMA foreign_keys = ON");
+const MIGRATIONS: ((db: Database) => void)[] = [createAppTables, createAppliedWrites];
 
-  // Create tables matching the Rust schema
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+/** Bring the database up to this app's schema, one transaction per step. */
+export function migrateSchema(db: Database): void {
+  db.exec("PRAGMA foreign_keys = ON");
+  const version = db.selectValue("PRAGMA user_version") as number;
+  if (version > SCHEMA_VERSION) {
+    throw new Error(
+      "Your notes were saved by a newer version of Jot Deck. Reload this tab to update the app.",
+    );
+  }
+  for (let step = version; step < SCHEMA_VERSION; step++) {
+    db.transaction("IMMEDIATE", () => {
+      MIGRATIONS[step](db);
+      db.exec(`PRAGMA user_version = ${step + 1}`);
+    });
+  }
+}
+
+/**
+ * The last write of each tab and its outcome, so that a write sent again is
+ * answered instead of applied again. One row per tab is enough because a tab
+ * sends its next write only after the previous one was answered.
+ */
+function createAppliedWrites(db: Database): void {
+  db.exec(`
+    CREATE TABLE applied_writes (
+      client_id TEXT PRIMARY KEY,
+      write_number INTEGER NOT NULL,
+      outcome TEXT NOT NULL
+    )
+  `);
+}
+
+/**
+ * The tables of the Rust core, except those only external writes use
+ * (idempotency_keys, change_history).
+ */
+function createAppTables(db: Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS decks (
       id TEXT PRIMARY KEY,

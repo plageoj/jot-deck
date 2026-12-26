@@ -77,12 +77,15 @@ const mockBackend: Partial<DatabaseBackend> = {
   },
 };
 
+const getDatabase = vi.fn(async () => mockBackend);
+
 vi.mock("#lib/db/index.ts", () => ({
-  getDatabase: async () => mockBackend,
+  getDatabase: () => getDatabase(),
   isTauri: () => false,
 }));
 
 const { DeckData } = await import("./deckData.svelte");
+const { onboardingDeck } = await import("./onboardingDeck");
 
 describe("DeckData deck load snapshots", () => {
   let data: InstanceType<typeof DeckData>;
@@ -269,6 +272,37 @@ describe("DeckData deck load snapshots", () => {
     await data.refreshDeck();
 
     expect(data.filteredCardIds?.has("newer/card")).toBe(true);
+  });
+
+  it("reports a database that does not open", async () => {
+    getDatabase.mockRejectedValueOnce(new Error("saved by a newer version"));
+    const fresh = new DeckData();
+    await fresh.init();
+    expect(fresh.databaseError).toBe("saved by a newer version");
+    expect(fresh.loading).toBe(false);
+  });
+
+  it.each([
+    { created: true, tab: "the tab that made it" },
+    { created: false, tab: "a tab that came second" },
+  ])("leaves the first deck to a backend that several tabs start on: $tab", async ({ created }) => {
+    decks = [];
+    localStorage.clear();
+    const ensureFirstDeck = vi.fn(async () => {
+      // Another tab opens the new deck before this one gets its answer.
+      localStorage.setItem("jot-deck:last-deck-id", "deck-2");
+      return { decks: [makeDeck("deck-2")], created };
+    });
+    mockBackend.ensureFirstDeck = ensureFirstDeck;
+    try {
+      const fresh = new DeckData();
+      await fresh.init();
+      expect(ensureFirstDeck).toHaveBeenCalledExactlyOnceWith(onboardingDeck());
+      expect(fresh.isFirstLaunch).toBe(created);
+      expect(fresh.currentDeck?.id).toBe("deck-2");
+    } finally {
+      delete mockBackend.ensureFirstDeck;
+    }
   });
 
   it("a failed deck-list load is a load error that reloadDeck retries", async () => {

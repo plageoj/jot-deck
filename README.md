@@ -85,7 +85,7 @@ Requires Node.js with pnpm and a Rust toolchain (plus the [Tauri prerequisites](
 ```bash
 pnpm install                     # Install dependencies
 pnpm tauri dev                   # Run the desktop app
-pnpm dev                         # Run only the frontend in a browser (WASM SQLite, nothing persisted)
+pnpm dev                         # Run only the frontend in a browser (WASM SQLite, saved in the browser)
 pnpm tauri build                 # Build the desktop app
 
 pnpm --filter app check          # Type check

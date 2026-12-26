@@ -18,6 +18,8 @@ import type {
   CreateCardParams,
   ReplaceContentResult,
   DeleteCardResult,
+  DeckSeed,
+  FirstDeck,
 } from "./types";
 import type { DatabaseOperations } from "./db-protocol";
 import { columnDescriptionError } from "../columnRename";
@@ -68,6 +70,18 @@ export class SqliteOperations implements DatabaseOperations {
     );
 
     return this.getDeck(id);
+  }
+
+  ensureFirstDeck(seed: DeckSeed): FirstDeck {
+    const created = this.db.selectValue("SELECT EXISTS (SELECT 1 FROM decks)") === 0;
+    if (created) {
+      const deck = this.createDeck({ name: seed.name });
+      for (const { name, cards } of seed.columns) {
+        const column = this.createColumn({ deck_id: deck.id, name });
+        for (const content of cards) this.createCard({ column_id: column.id, content });
+      }
+    }
+    return { decks: this.getAllDecks(), created };
   }
 
   updateDeck(
@@ -331,7 +345,16 @@ export class SqliteOperations implements DatabaseOperations {
     return this.rowToCard(rows[0]);
   }
 
+  /** A live card in a deleted column would be out of sight, and its column could
+   * not be deleted for good. */
+  private rejectDeletedColumn(columnId: string): void {
+    if (this.db.selectValue("SELECT deleted_at FROM columns WHERE id = ?", [columnId])) {
+      throw new Error("Column is deleted");
+    }
+  }
+
   createCard(params: CreateCardParams): Card {
+    this.rejectDeletedColumn(params.column_id);
     const id = ulid();
     const now = this.now();
 
@@ -514,6 +537,7 @@ export class SqliteOperations implements DatabaseOperations {
   }
 
   moveCardToColumn(id: string, columnId: string): Card {
+    this.rejectDeletedColumn(columnId);
     const card = this.getCard(id);
     const now = this.now();
 
@@ -616,30 +640,40 @@ export class SqliteOperations implements DatabaseOperations {
     );
   }
 
-  discardEmptyCard(id: string, holder: string): void {
+  /** Unlike the core, tolerates a lock that expired: a tab can be frozen, or wait
+   * for one that is, for longer than a lease. */
+  discardEmptyCard(id: string, holder: string, expectedUpdatedAt: string): void {
     const card = this.getCard(id);
-    if (card.deleted_at) throw new Error("Cannot discard deleted card");
+    if (!this.isUntouchedDraft(card, holder, expectedUpdatedAt)) {
+      this.releaseCardLock(id, holder);
+      return;
+    }
     if (card.content.trim() !== "") {
       throw new Error("Cannot discard a card with content");
     }
     const now = this.now();
-    const cutoff = new Date(Date.now() - LOCK_LEASE_MS).toISOString();
 
     this.run("DELETE FROM card_tags WHERE card_id = ?", [id]);
-    this.run(
-      `DELETE FROM cards
-       WHERE id = ? AND locked_by = ? AND locked_at >= ? AND content = ?
-         AND deleted_at IS NULL`,
-      [id, holder, cutoff, card.content],
-    );
-    if (this.db.changes() !== 1) {
-      throw new Error("Card edit lock is not held, has expired, or the card was modified");
-    }
+    this.run("DELETE FROM cards WHERE id = ?", [id]);
     // Compact positions
     this.run(
       `UPDATE cards SET position = position - 1, updated_at = ?
        WHERE column_id = ? AND position > ? AND deleted_at IS NULL`,
       [now, card.column_id, card.position],
+    );
+  }
+
+  /** Whether nobody but `holder` has used the card since the given version. */
+  private isUntouchedDraft(card: Card, holder: string, expectedUpdatedAt: string): boolean {
+    if (this.hasLiveLock(card) && card.locked_by !== holder) return false;
+    if (card.updated_at === expectedUpdatedAt) return true;
+    // The version also changes when a card above comes or goes. With the lock
+    // held all along, a draft that is still blank and unscored was only moved.
+    return (
+      this.hasLiveLock(card) &&
+      !card.deleted_at &&
+      card.content.trim() === "" &&
+      card.score === 0
     );
   }
 
@@ -652,6 +686,7 @@ export class SqliteOperations implements DatabaseOperations {
         "Cannot restore card that was deleted with column. Restore the column instead."
       );
     }
+    this.rejectDeletedColumn(card.column_id);
     const now = this.now();
 
     // Back to its original slot, clamped to the column's current tail.

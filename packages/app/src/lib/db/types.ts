@@ -35,6 +35,20 @@ export interface CreateCardParams {
   position?: number;
 }
 
+/** Content for a deck that is created with its columns and cards. */
+export interface DeckSeed {
+  name: string;
+  columns: { name: string; cards: string[] }[];
+}
+
+/** Outcome of `ensureFirstDeck`. */
+export interface FirstDeck {
+  /** All decks. */
+  decks: Deck[];
+  /** This call made the deck. True for one client even if several asked. */
+  created: boolean;
+}
+
 /** Everything the board shows for one deck. */
 export interface DeckContents {
   columns: Column[];
@@ -67,6 +81,8 @@ export interface DatabaseBackend {
   getAllDecks(): Promise<Deck[]>;
   getDeck(id: string): Promise<Deck>;
   createDeck(params: CreateDeckParams): Promise<Deck>;
+  /** Create `seed` unless a deck exists, in one step. Optional: only backends that several clients start on at once offer it. */
+  ensureFirstDeck?(seed: DeckSeed): Promise<FirstDeck>;
   updateDeck(
     id: string,
     name?: string,
@@ -131,8 +147,10 @@ export interface DatabaseBackend {
    * card, and reports refusals as a result. Used by undo/redo. */
   deleteCardUnlessLocked(id: string): Promise<DeleteCardResult>;
   /** Physically delete a still-empty card whose edit lock `holder` owns,
-   * bypassing the trash. Used when a newly created card is dismissed. */
-  discardEmptyCard(id: string, holder: string): Promise<void>;
+   * bypassing the trash. Used when a newly created card is dismissed. In the
+   * browser, where the lock can expire while a tab waits or is frozen, the card
+   * is left alone if others may have used it since `expectedUpdatedAt`. */
+  discardEmptyCard(id: string, holder: string, expectedUpdatedAt: string): Promise<void>;
   restoreCard(id: string): Promise<Card>;
   getDeletedCards(deckId: string): Promise<Card[]>;
 

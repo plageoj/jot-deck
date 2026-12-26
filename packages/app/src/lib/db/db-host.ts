@@ -1,6 +1,24 @@
 import type { Database } from "@sqlite.org/sqlite-wasm";
-import { serializeError, type DatabaseRequest, type DatabaseResponse } from "./db-protocol";
+import { DatabaseCoordinator, RELAY_CHANNEL, type DatabaseSession } from "./db-coordinator";
+import {
+  serializeError,
+  type DatabaseRequest,
+  type DatabaseResponse,
+  type DatabaseStatus,
+  type SavedBefore,
+  type TabState,
+  type WorkerInput,
+  type WorkerOutput,
+} from "./db-protocol";
+import { deleteExpired } from "./sqlite-cleanup";
 import { SqliteExecutor } from "./sqlite-executor";
+import {
+  canUseBrowserDatabase,
+  loadSqlite,
+  openBrowserDatabase,
+  openMemoryDatabase,
+  type OpenedDatabase,
+} from "./sqlite-open";
 
 /**
  * Answer requests against the database `openDatabase` returns, in the order
@@ -21,6 +39,95 @@ export function createRequestHandler(
       return { id: request.id, ok: true, value };
     } catch (error) {
       return { id: request.id, ok: false, error: serializeError(error) };
+    }
+  };
+}
+
+/** Prepare an opened database for the leader, or close it again on failure. */
+export function startSession({ db, close }: OpenedDatabase): DatabaseSession {
+  try {
+    const executor = new SqliteExecutor(db);
+    try {
+      deleteExpired(db);
+    } catch (error) {
+      // Housekeeping; the next leader tries again.
+      console.warn("[db] Failed to delete expired items:", error);
+    }
+    return {
+      execute: (operation, args) => executor.execute(operation, args),
+      executeOnce: (key, operation, args) => executor.executeOnce(key, operation, args),
+      forgetClientsExcept: (clientIds) => executor.forgetClientsExcept(clientIds),
+      close,
+    };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
+/** What answers a tab's requests. */
+interface DatabaseServer {
+  request(request: DatabaseRequest): void;
+  updateTab(tab: TabState): void;
+}
+
+async function canSave(savedBefore: SavedBefore): Promise<boolean> {
+  const [isSupported] = await Promise.all([canUseBrowserDatabase(savedBefore), loadSqlite()]);
+  return isSupported;
+}
+
+/** Rejects when it can neither save nor tell that the browser is unable to. */
+async function startServer(
+  { storage, savedBefore }: Extract<WorkerInput, { type: "start" }>,
+  tab: TabState,
+  post: (message: WorkerOutput) => void,
+): Promise<DatabaseServer> {
+  if (storage === "browser" && (await canSave(savedBefore))) {
+    return new DatabaseCoordinator({
+      openDatabase: async () => startSession(await openBrowserDatabase()),
+      locks: navigator.locks,
+      channel: new BroadcastChannel(RELAY_CHANNEL),
+      post,
+      tab,
+    });
+  }
+  const handle = createRequestHandler(openMemoryDatabase);
+  const status: DatabaseStatus = {
+    persistent: false,
+    blocked: null,
+    openFailure: null,
+    outdated: null,
+  };
+  post({ type: "status", status });
+  return {
+    request: (request) => void handle(request).then(post),
+    updateTab: () => {},
+  };
+}
+
+/** Returns what handles the messages a Worker gets from its UI. */
+export function createWorkerHandler(
+  post: (message: WorkerOutput) => void,
+): (message: WorkerInput) => void {
+  let tab: TabState = { visible: true, deckName: null };
+  let server: Promise<DatabaseServer> | null = null;
+
+  return (message) => {
+    switch (message.type) {
+      case "start":
+        server = startServer(message, tab, post);
+        // Reported by the requests, which all wait for it.
+        server.catch(() => {});
+        break;
+      case "tab":
+        tab = message;
+        server?.then((started) => started.updateTab(message)).catch(() => {});
+        break;
+      default:
+        server?.then(
+          (started) => started.request(message),
+          (error) => post({ id: message.id, ok: false, error: serializeError(error) }),
+        );
     }
   };
 }

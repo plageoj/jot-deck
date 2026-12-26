@@ -29,7 +29,7 @@ This skill drives the **frontend through the WASM SQLite backend**, which is a
   palettes, card/column/deck interactions, settings, tags — the layer most PRs
   touch.
 - **Does NOT cover**: the real Rust backend (`crates/core`), Tauri IPC/`invoke`,
-  on-disk SQLite/FTS5, and physical-deletion cleanup. A green run here says
+  on-disk SQLite/FTS5, and the core's physical-deletion cleanup. A green run here says
   nothing about those. For backend changes, use `cargo test` (in `crates/core`)
   and/or a real desktop build (`pnpm --filter app tauri dev`) instead — this skill is a fast
   "see the change in the UI" tool, not a backend/IPC test.
@@ -113,7 +113,7 @@ means the WASM backend failed to init (see Troubleshooting).
 The CodeMirror editor is **not** in Vim mode by default. `settings.vimEnabled`
 defaults to `false` (`packages/app/src/lib/settings.svelte.ts`), and
 `CardEditor.svelte` loads the `@replit/codemirror-vim` `vim()` extension only when
-that setting is on. Settings are stored in the (in-memory) DB, so they can't be
+that setting is on. Settings are stored in the DB, so they can't be
 seeded via localStorage — `VIM=1` flips the checkbox in the Settings dialog.
 
 With Vim on, the editor always opens in **Insert** mode (new cards, and `i`/`a`
@@ -171,9 +171,13 @@ pnpm --filter app check       # svelte-check — 0 errors, 0 warnings expected
 - **First `pnpm dev` after a dependency change is slow** (~20s: "Re-optimizing
   dependencies because vite config has changed"). Wait for `Local:
   http://localhost:1420/` in its output before running the driver.
-- **Data is in-memory** in the browser path — a reload starts fresh. The `smoke`
-  flow always creates its own clean deck via the deck switcher (`Ctrl+P` →
-  "New deck").
+- **Data is saved in the browser** (OPFS) and survives a reload. Each driver run
+  still starts fresh, because Playwright gives it a new browser context. In your
+  own browser, open `/?db=memory` for an empty database that a reload resets.
+- **Pages of one context share one database.** One tab's Worker has it open and
+  serves the others, so a blocked or paused Worker (e.g. at a debugger
+  breakpoint) stops saving in every tab: "Saving is paused…".
+  `packages/app/e2e/database-helpers.ts` has helpers for multi-tab scenarios.
 - **`pnpm dev` needs port 1420 free** (`strictPort: true`). A stale dev server
   makes a new one exit silently — kill it first. Linux:
   `pkill -f 'vite/bin/vite.js'`. Windows (Git Bash):

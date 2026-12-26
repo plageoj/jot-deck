@@ -17,7 +17,7 @@ import { ReporterStreamController } from "./reporterStream";
 import { ExternalChangeEvents } from "./externalChangeEvents";
 import { CardEditSessions, type EditSession } from "./cardEditSessions";
 import type { ColumnRenameChanges } from "./columnRename";
-import { describeBinding } from "./keybindings";
+import { onboardingDeck } from "./onboardingDeck";
 
 export type { EditSession };
 
@@ -74,6 +74,9 @@ export class DeckData {
   /** Set when the decks or the selected deck could not be loaded at all; the
    * board is replaced by a failure view with a retry until a load succeeds. */
   deckLoadError = $state<string | null>(null);
+  /** Set when the database did not open, which leaves nothing to work with.
+   * Only reloading the app tries again. */
+  databaseError = $state<string | null>(null);
   deckTags = $state<Tag[]>([]);
   activeTagFilter = $state<string | null>(null);
   filteredCardIds = $state<Set<string> | null>(null);
@@ -115,7 +118,13 @@ export class DeckData {
   private readonly newCardGenerations = new Map<string, number>();
 
   async init() {
-    this.db = await getDatabase();
+    try {
+      this.db = await getDatabase();
+    } catch (e) {
+      this.databaseError = e instanceof Error ? e.message : String(e);
+      this.loading = false;
+      return;
+    }
     await this.loadDecks();
   }
 
@@ -125,8 +134,13 @@ export class DeckData {
       this.deckLoadError = null;
       this.decks = await this.db.getAllDecks();
       if (this.decks.length === 0) {
-        this.isFirstLaunch = this.getLastDeckId() === null;
-        this.decks = [await this.createOnboardingDeck()];
+        // Read first: another tab may open the deck as soon as it exists.
+        const neverOpened = this.getLastDeckId() === null;
+        const first = this.db.ensureFirstDeck
+          ? await this.db.ensureFirstDeck(onboardingDeck())
+          : { decks: [await this.createOnboardingDeck()], created: true };
+        this.decks = first.decks;
+        this.isFirstLaunch = neverOpened && first.created;
       }
       if (this.decks.length > 0) {
         const lastDeckId = this.getLastDeckId();
@@ -149,70 +163,14 @@ export class DeckData {
    * "Restore Getting Started deck" command.
    */
   private async createOnboardingDeck(): Promise<Deck> {
-    const deck = await this.db.createDeck({ name: "Getting Started" });
-    const key = (sequence: string) => `\`${describeBinding({ sequence })}\``;
-
-    const col1 = await this.db.createColumn({
-      deck_id: deck.id,
-      name: "Welcome",
-    });
-    const col2 = await this.db.createColumn({
-      deck_id: deck.id,
-      name: "Navigation",
-    });
-    const col3 = await this.db.createColumn({
-      deck_id: deck.id,
-      name: "Tips",
-    });
-
-    await this.db.createCard({
-      column_id: col1.id,
-      content:
-        "**Welcome to Jot Deck!**\n\nA keyboard-centric note-taking app with a TweetDeck-style column layout.\n\nPress `?` to see all keybindings.",
-    });
-    await this.db.createCard({
-      column_id: col1.id,
-      content:
-        "Each deck holds multiple columns, and each column holds cards.\n\nYou're looking at the **Getting Started** deck right now.",
-    });
-
-    await this.db.createCard({
-      column_id: col2.id,
-      content:
-        `\`h\` / \`l\` — Move between columns\n\`j\` / \`k\` — Move between cards\n\`i\` or \`Enter\` — Edit a card\n${key("Ctrl+Enter")} — Save & exit edit\n\`Esc\` — Discard & exit edit`,
-    });
-    await this.db.createCard({
-      column_id: col2.id,
-      content:
-        "`o` — New card below\n`O` — New card above\n`c` — New column\n`dd` — Delete card/column",
-    });
-    await this.db.createCard({
-      column_id: col2.id,
-      content:
-        `${key("Ctrl+P")} — Switch deck\n${key("Ctrl+Shift+P")} — Command palette\n\`g n\` — Switch column\n\`/\` — Filter by tag`,
-    });
-
-    await this.db.createCard({
-      column_id: col3.id,
-      content:
-        "Use #tags in your cards to organize and filter notes.\n\nTry typing #example in a card!",
-    });
-    await this.db.createCard({
-      column_id: col3.id,
-      content:
-        `While editing, just type like a normal text editor.\n\n${key("Ctrl+Enter")} saves and \`Esc\` discards — then navigate cards with \`j\` / \`k\`.\n\nPrefer Vim? Enable **Vim mode** in Settings.`,
-    });
-    await this.db.createCard({
-      column_id: col3.id,
-      content:
-        "Cards render **Markdown** by default: **bold**, *italic*, `code`, and [links](https://example.com).\n\nPrefer plain text? Turn off \"Render Markdown\" in Settings.",
-    });
-    await this.db.createCard({
-      column_id: col3.id,
-      content:
-        "`f` / `+` — Increase card score\n`F` / `-` — Decrease card score\n\nUse **scores** to highlight important cards.",
-    });
-
+    const seed = onboardingDeck();
+    const deck = await this.db.createDeck({ name: seed.name });
+    for (const { name, cards } of seed.columns) {
+      const column = await this.db.createColumn({ deck_id: deck.id, name });
+      for (const content of cards) {
+        await this.db.createCard({ column_id: column.id, content });
+      }
+    }
     return deck;
   }
 
@@ -814,6 +772,12 @@ export class DeckData {
     release = false,
     record = true,
   ): Promise<boolean> {
+    const generation = this.history.currentGeneration;
+    // Overlaps when saving is slow, e.g. :w and then Ctrl+Enter. Everything read
+    // below depends on what the earlier save leaves.
+    while (this.editSessions.pendingSave(session)) {
+      await this.editSessions.pendingSave(session);
+    }
     if (!this.editSessions.isActive(session)) {
       this.error = "Cannot save card: edit lock is not held";
       return false;
@@ -823,10 +787,8 @@ export class DeckData {
       return this.discardNewCard(session);
     }
     const previousContent = this.findCardContent(session.cardId);
-    const generation = this.history.currentGeneration;
     try {
       await this.editSessions.save(session, content, release);
-      await this.refreshDeckTags();
       if (newCardGeneration !== undefined) {
         // The first non-empty save is what creates the card, as far as undo
         // is concerned; its earlier empty state is never a step to return to.
@@ -846,6 +808,7 @@ export class DeckData {
       if (!isBlank(content)) {
         this.onBoardEvent?.({ type: "cardSaved", cardId: session.cardId });
       }
+      await this.refreshDeckTags();
       return true;
     } catch (e) {
       this.error = `Failed to save card: ${e}`;
@@ -858,6 +821,10 @@ export class DeckData {
   }
 
   async finishCardEdit(session: EditSession): Promise<boolean> {
+    // It also decides whether a new card is still empty.
+    while (this.editSessions.pendingSave(session)) {
+      await this.editSessions.pendingSave(session);
+    }
     if (
       this.newCardGenerations.has(session.cardId) &&
       isBlank(this.findCardContent(session.cardId) ?? "")
