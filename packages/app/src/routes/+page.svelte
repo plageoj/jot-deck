@@ -173,6 +173,9 @@
   let tutorialRef = $state<{ focusControls: () => void } | null>(null);
   let tutorialEntry = $state<"firstLaunch" | "manual" | null>(null);
 
+  /** Resolves once the saved settings are in the store. */
+  let settingsReady: Promise<void> = Promise.resolve();
+
   /** Asked for by the user, or offered on the very first launch. */
   async function openTutorial(entry: "firstLaunch" | "manual") {
     if (tutorialEntry) {
@@ -182,7 +185,9 @@
       return;
     }
     try {
-      const component = await loadTutorial();
+      // The tutorial saves its progress with all the settings, so starting it
+      // earlier would overwrite the saved ones with defaults.
+      const [component] = await Promise.all([loadTutorial(), settingsReady]);
       if (!pageMounted || tutorialEntry) return;
       Tutorial = component;
       tutorialEntry = entry;
@@ -226,7 +231,8 @@
     window.addEventListener("keydown", actions.handleKeydown);
     window.addEventListener("paste", actions.handlePaste);
     markStartup("mounted");
-    await Promise.all([data.init(), settingsStore.load()]);
+    settingsReady = settingsStore.load();
+    await Promise.all([data.init(), settingsReady]);
     if (!pageMounted) return;
     if (startupTraceEnabled && data.deckLoadError) {
       // Report the failure so the measurement script rejects the run

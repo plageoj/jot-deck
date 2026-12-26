@@ -36,8 +36,9 @@ export class TutorialSession {
   /** The practice card was deleted during the delete/restore step. */
   practiceCardDeleted = $state(false);
 
-  private practiceCardWritten = false;
   private practiceCardSaved = false;
+  /** The user restored something since the practice card was deleted. */
+  private restoredByUser = false;
   private previous: BoardSnapshot | null = null;
   /** The board changed since the last input, so focus may still be put in place. */
   private settling = false;
@@ -80,8 +81,8 @@ export class TutorialSession {
   private resetExercise() {
     this.exerciseDone = false;
     this.practiceCardDeleted = false;
-    this.practiceCardWritten = false;
     this.practiceCardSaved = false;
+    this.restoredByUser = false;
   }
 
   /** The user pressed a key or a button: what focus does next is their doing. */
@@ -99,7 +100,6 @@ export class TutorialSession {
         } else if (!this.practiceCardId || this.options.cardContent(this.practiceCardId) === null) {
           this.practiceCardId = event.cardId;
           this.practiceCardDeleted = false;
-          this.practiceCardWritten = false;
         }
         break;
       case "cardSaved":
@@ -111,6 +111,19 @@ export class TutorialSession {
           this.exerciseDone = true;
         }
         break;
+      case "cardsDeleted":
+        if (
+          this.stepId === "deleteRestore" &&
+          this.practiceCardId &&
+          event.cardIds.includes(this.practiceCardId)
+        ) {
+          this.practiceCardDeleted = true;
+          this.restoredByUser = false;
+        }
+        break;
+      case "restored":
+        this.restoredByUser = true;
+        break;
     }
   }
 
@@ -120,6 +133,8 @@ export class TutorialSession {
     if (previous && previous.deckId !== board.deckId) {
       // The tutorial follows the user to another deck; half-done work stays behind.
       this.resetExercise();
+      // Focus is put where it was on that deck last.
+      this.settling = true;
       return;
     }
     if (this.stepId === "deleteRestore") {
@@ -171,21 +186,13 @@ export class TutorialSession {
     }
   }
 
-  /** Deleted, then back: by undo, the trash, or any other way. */
+  /** Back after the user deleted it: by undo or from the trash. If it came back
+   * without the user, the exercise starts over. */
   private observePracticeCard(board: BoardSnapshot) {
     const id = this.practiceCardId;
-    if (!id || board.deckId === null) return;
-    const content = this.options.cardContent(id);
-    if (content !== null) {
-      if (this.practiceCardDeleted) {
-        this.practiceCardDeleted = false;
-        this.exerciseDone = true;
-      }
-      // A card that was never saved disappears for good when its editor is
-      // dismissed. That is no deletion to undo.
-      if (content.trim() !== "") this.practiceCardWritten = true;
-    } else if (this.practiceCardWritten) {
-      this.practiceCardDeleted = true;
-    }
+    if (!id || board.deckId === null || !this.practiceCardDeleted) return;
+    if (this.options.cardContent(id) === null) return;
+    this.practiceCardDeleted = false;
+    if (this.restoredByUser) this.exerciseDone = true;
   }
 }

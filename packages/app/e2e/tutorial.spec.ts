@@ -240,6 +240,22 @@ test.describe("Tutorial started by hand", () => {
     await expect(page.locator(".card")).toHaveCount(count + 1);
   });
 
+  test("waits for the saved settings before it starts", async ({ page }) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\.wasm/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto("/");
+    await page.getByTitle("Settings (Ctrl+,)").click();
+    await page.getByRole("button", { name: /tutorial/i }).click();
+    await page.waitForTimeout(500);
+    await expect(coachmark(page)).toHaveCount(0);
+    release();
+    await expect(coachmark(page)).toBeVisible();
+  });
+
   test("asking for it again focuses the controls of the running one", async ({ page }) => {
     await runCommand(page, "Tutorial");
     await leaveWelcome(page);
