@@ -44,12 +44,6 @@ describe("executeGlobalAction", () => {
     },
   );
 
-  it("newDeck creates a deck through data", async () => {
-    const create = vi.spyOn(data, "createDeck").mockResolvedValue(null);
-    expect(await executeGlobalAction("newDeck", data, focus)).toBe(true);
-    expect(create).toHaveBeenCalledOnce();
-  });
-
   it("toggleTheme flips the theme setting", async () => {
     const toggle = vi.spyOn(settingsStore, "toggleTheme").mockImplementation(() => {});
     expect(await executeGlobalAction("toggleTheme", data, focus)).toBe(true);

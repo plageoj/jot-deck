@@ -162,6 +162,7 @@ describe("openWebBackend", () => {
     expect(await backend.getAllDecks()).toEqual([deck]);
     // jsdom has none of the storage APIs.
     expect(webDatabaseStatus.current?.persistent).toBe(false);
+    expect(backend.isTemporary!()).toBe(true);
   });
 
   it.each([

@@ -4,7 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { getCM, Vim } from "@replit/codemirror-vim";
 import CardEditor from "./CardEditor.svelte";
 import { settingsStore } from "#lib/settings.svelte.ts";
-import type { EditEntry } from "#lib/types.ts";
+import type { EditEntry, OpenEditor } from "#lib/types.ts";
 
 const CONTENT = "first line\nsecond line";
 /** End of the first line — Normal mode would clamp this onto the "e". */
@@ -71,6 +71,27 @@ describe("CardEditor entry position", () => {
     it("a remembered offset is clamped to the content", () => {
       expect(mountEditor(999).state.selection.main.head).toBe(CONTENT.length);
     });
+  });
+
+  it.each([
+    [CONTENT, CONTENT, false],
+    [CONTENT, "changed", true],
+    [CONTENT, "", true],
+    ["", " ", false],
+    ["", "new", true],
+  ])("with %j saved and %j typed, has unsaved changes: %s", (content, typed, isUnsaved) => {
+    const onRegisterEditor = vi.fn((_editor: OpenEditor | null) => {});
+    const { container } = render(CardEditor, {
+      props: {
+        content,
+        onSave: vi.fn(async () => true),
+        onCancel: vi.fn(async () => true),
+        onRegisterEditor,
+      },
+    });
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>(".cm-editor")!)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: typed } });
+    expect(onRegisterEditor.mock.calls[0][0]!.hasUnsavedChanges()).toBe(isUnsaved);
   });
 
   it("reports the cursor offset when saving", async () => {

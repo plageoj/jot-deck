@@ -23,6 +23,8 @@
     UpdateBanner,
   } from "#lib/components/index.ts";
   import { DeckData, type EditSession } from "#lib/deckData.svelte.ts";
+  import { DeckHistory } from "#lib/deckHistory.ts";
+  import { DeckSwitch, type OpenDeck } from "#lib/deckSwitch.ts";
   import { CursorMemory } from "#lib/cursorMemory.ts";
   import {
     columnRenameToCommit,
@@ -39,7 +41,7 @@
   import { updaterStore } from "#lib/updater.svelte.ts";
   import { formatBinding } from "#lib/keybindings.ts";
   import { isWebDemo } from "#lib/webDemo.ts";
-  import type { Column, Deck, EditEntry, TrashItem } from "#lib/types.ts";
+  import type { Column, Deck, EditEntry, OpenEditor, TrashItem } from "#lib/types.ts";
   import "#lib/styles/theme.css";
   import {
     afterNextPaint,
@@ -63,6 +65,27 @@
   const isTauri = "__TAURI_INTERNALS__" in window;
   const browserAppName = isWebDemo() ? "Jot Deck — Web demo" : "Jot Deck";
   let appName = $state<string | null>(isTauri ? null : browserAppName);
+
+  const deckSwitch = new DeckSwitch(leaveDeck);
+
+  // URLs and the back button (docs/010-web-app.md).
+  const deckHistory = isTauri
+    ? null
+    : new DeckHistory({
+        currentDeckId: () => data.currentDeck?.id ?? null,
+        hasDeck: (id) => data.decks.some((deck) => deck.id === id),
+        openDeck: (id) => {
+          const deck = data.decks.find((deck) => deck.id === id);
+          if (deck) void data.selectDeck(deck);
+        },
+        chooseDeck: () => deckSwitch.choose(),
+        onMissingDeck: () => void data.reportMissingDeck(),
+      });
+  if (deckHistory) {
+    data.getRequestedDeckId = () => deckHistory.requestedDeckId;
+    // On macOS, browsers use Cmd instead.
+    actions.ignoresHistoryKeys = !navigator.userAgent.includes("Mac");
+  }
 
   // A phone or tablet has no keyboard to drive the board with; say so once
   // (docs/009-web-demo.md). Dismissing it leaves the board usable.
@@ -129,7 +152,11 @@
   // Derived, so that renaming the deck does not count as switching it.
   const currentDeckId = $derived(data.currentDeck?.id ?? null);
   $effect(() => {
-    focus.setCurrentDeck(currentDeckId);
+    const deckId = currentDeckId;
+    untrack(() => {
+      focus.setCurrentDeck(deckId);
+      deckHistory?.follow(deckId);
+    });
     restoredForDeckId = null;
   });
 
@@ -167,7 +194,7 @@
   let releasingEditSession = $state.raw<EditSession | null>(null);
   let editEntry = $state<EditEntry>("start");
   const cursorMemory = new CursorMemory();
-  let activeEditorExit: (() => Promise<boolean>) | null = null;
+  let openEditor: OpenEditor | null = null;
   let editTransition = Promise.resolve();
 
   // Settings: hydrate from SQLite, then apply reactively whenever the store
@@ -238,8 +265,14 @@
     };
     actions.onStartTutorial = () => void openTutorial("manual");
     actions.onStartEdit = startCardEdit;
+    actions.onSwitchDeck = switchDeck;
+    actions.onKeepDeck = () => {
+      deckSwitch.choose();
+      deckHistory?.restore();
+    };
     window.addEventListener("keydown", actions.handleKeydown);
     window.addEventListener("paste", actions.handlePaste);
+    deckHistory?.start();
     markStartup("mounted");
     settingsReady = settingsStore.load();
     await Promise.all([data.init(), settingsReady]);
@@ -307,6 +340,7 @@
     window.removeEventListener("keydown", actions.handleKeydown);
     window.removeEventListener("paste", actions.handlePaste);
     window.removeEventListener("online", updaterStore.handleOnline);
+    deckHistory?.stop();
     actions.destroy();
     data.stopWatchingExternalChanges();
   });
@@ -379,15 +413,56 @@
   async function exitActiveEditor(session: EditSession): Promise<boolean> {
     // A mounted editor owns the only copy of its unsaved document. Let its
     // terminal callback commit and release before changing the focused editor.
-    const exited = activeEditorExit
-      ? await activeEditorExit()
+    const exited = openEditor
+      ? await openEditor.exit()
       : await releaseWithoutEditor(session);
     if (exited && editSession === session) {
       editSession = null;
-      activeEditorExit = null;
+      openEditor = null;
       focus.exitEdit();
     }
     return exited;
+  }
+
+  async function switchDeck(open: OpenDeck) {
+    const choice = deckSwitch.choose();
+    if (await choice.mayOpen()) await open(choice.mayOpen);
+    // The URL follows the deck on screen in an effect.
+    await tick();
+    if (choice.isLast()) deckHistory?.restore();
+  }
+
+  function closeDeckOverlays() {
+    if (focus.focusMode === "command") focus.closePalette();
+    else focus.activePalette = null;
+    focus.showReporters = false;
+    renamingDeck = null;
+    deletingDeck = null;
+    deletingColumn = null;
+    pickingMcpColumns = false;
+  }
+
+  /** Before another deck is shown at the user's request: save what is being
+   * edited, and close what refers to the deck on screen. False if saving failed,
+   * which leaves the input open. */
+  async function leaveDeck(): Promise<boolean> {
+    closeDeckOverlays();
+
+    const rename = columnRename;
+    if (rename && !(await commitColumnRename())) {
+      columnRename ??= { ...rename, focusRequest: rename.focusRequest + 1 };
+      return false;
+    }
+    let hasLeft = true;
+    const transition = editTransition.then(async () => {
+      if (editSession) hasLeft = await exitActiveEditor(editSession);
+    });
+    editTransition = transition.catch(() => {});
+    await transition;
+    // The user may have opened another one while saving took long.
+    if (hasLeft) closeDeckOverlays();
+    focus.persistCurrent();
+    return hasLeft;
   }
 
   async function releaseWithoutEditor(session: EditSession): Promise<boolean> {
@@ -436,12 +511,13 @@
     };
   }
 
-  function commitColumnRename() {
+  /** Whether nothing was left to save or saving succeeded. */
+  async function commitColumnRename(): Promise<boolean> {
     const rename = columnRename;
-    if (!rename) return;
+    if (!rename) return true;
     columnRename = null;
     const changes = columnRenameToCommit(rename, data.currentDeck?.id ?? null, data.columns);
-    if (changes) void data.editColumn(rename.columnId, changes);
+    return !changes || (await data.editColumn(rename.columnId, changes)) !== null;
   }
 
   // A deck switch unmounts the rename input; save its draft the way a card
@@ -449,6 +525,24 @@
   $effect(() => {
     if (columnRename && columnRename.deckId !== data.currentDeck?.id) commitColumnRename();
   });
+
+  // The browser asks before the page goes away with unsaved input. Only listened
+  // for while editing, because it can keep the page out of the back/forward cache.
+  const isEditing = $derived(editSession !== null || columnRename !== null);
+  $effect(() => {
+    if (isTauri || !isEditing) return;
+    addEventListener("beforeunload", confirmLosingInput);
+    return () => removeEventListener("beforeunload", confirmLosingInput);
+  });
+
+  function confirmLosingInput(event: BeforeUnloadEvent) {
+    // Where nothing is saved, there is nothing to go back for.
+    if (data.isTemporary) return;
+    const isRenamed =
+      columnRename !== null &&
+      columnRenameToCommit(columnRename, data.currentDeck?.id ?? null, data.columns) !== null;
+    if (isRenamed || openEditor?.hasUnsavedChanges()) event.preventDefault();
+  }
 
   function handleDeleteColumn(column: Column) {
     deletingColumn = column;
@@ -522,7 +616,7 @@
   {:else if !data.currentDeck}
     <div class="status">
       <p>No decks yet. Create your first deck!</p>
-      <button onclick={() => data.createDeck()}>Create Deck</button>
+      <button onclick={() => actions.createDeck()}>Create Deck</button>
     </div>
   {:else if !data.isDeckLoaded}
     <!-- Deck switch in progress: keep the board blank rather than flashing
@@ -589,12 +683,12 @@
       onExitEdit={(session) => {
         if (editSession === session) {
           editSession = null;
-          activeEditorExit = null;
+          openEditor = null;
           focus.exitEdit();
         }
       }}
-      onRegisterExit={(session, exit) => {
-        if (editSession === session) activeEditorExit = exit;
+      onRegisterEditor={(session, editor) => {
+        if (editSession === session) openEditor = editor;
       }}
       filteredCardIds={data.filteredCardIds}
       activeTag={data.activeTagFilter}
@@ -619,7 +713,7 @@
     onSelect={(deck) => actions.selectDeckFromPalette(deck.id)}
     onNew={() => {
       focus.closePalette();
-      data.createDeck();
+      actions.createDeck();
     }}
     onRename={(deck) => {
       focus.closePalette();

@@ -1,5 +1,6 @@
 import type { DeckData } from "./deckData.svelte";
 import type { FocusManager } from "./focusManager.svelte";
+import type { OpenDeck } from "./deckSwitch";
 import type { Card, Column, EditEntry } from "./types";
 import { findAction, isValidPrefix } from "./keybindings";
 import { isModifierOnly, normalizeKey, KeySequenceProcessor } from "./keyProcessor";
@@ -48,6 +49,15 @@ export class ActionDispatcher {
   onStartEdit: (cardId: string, entry?: EditEntry) => void | Promise<void> = (cardId) =>
     this.focus.startEdit(cardId);
 
+  /** Every action that shows another deck goes through this, so that the page can
+   * save what is being edited first. */
+  onSwitchDeck: (open: OpenDeck) => Promise<unknown> = (open) => open(async () => true);
+  /** The user picked the deck that is on screen already. */
+  onKeepDeck: (() => void) | null = null;
+
+  /** Leave Alt+Left and Alt+Right to the browser, where they go back and forward. */
+  ignoresHistoryKeys = false;
+
   constructor(data: DeckData, focus: FocusManager) {
     this.data = data;
     this.focus = focus;
@@ -90,6 +100,12 @@ export class ActionDispatcher {
     const { focus, data } = this;
 
     if (focus.focusMode === "edit") return;
+    if (
+      this.ignoresHistoryKeys &&
+      event.altKey &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")
+    )
+      return;
 
     // The board is about to change; see DeckData.restoring.
     if (data.restoring) {
@@ -375,6 +391,11 @@ export class ActionDispatcher {
       return;
     }
 
+    if (action === "newDeck") {
+      await this.onSwitchDeck((mayOpen) => this.data.createDeck(mayOpen));
+      return;
+    }
+
     const globalAction = executeGlobalAction(action, this.data, this.focus);
     if (globalAction === true) return;
     if (globalAction instanceof Promise && (await globalAction)) return;
@@ -395,6 +416,10 @@ export class ActionDispatcher {
 
   private dispatchAction(action: string) {
     this.runTask(this.executeAction(action));
+  }
+
+  createDeck() {
+    this.dispatchAction("newDeck");
   }
 
   /** Reload the selected deck (or the deck list if that failed to load). */
@@ -456,7 +481,9 @@ export class ActionDispatcher {
     if (!this.boardAvailable && BOARD_COMMANDS.has(action)) return;
     switch (action) {
       case "restoreOnboarding":
-        this.runTask(this.data.restoreOnboardingDeck());
+        this.runTask(
+          this.onSwitchDeck((mayOpen) => this.data.restoreOnboardingDeck(mayOpen)),
+        );
         break;
       case "renameDeck":
         this.onRenameDeck?.();
@@ -499,11 +526,14 @@ export class ActionDispatcher {
   selectDeckFromPalette(deckId: string) {
     this.focus.closePalette();
     const deck = this.data.decks.find((d) => d.id === deckId);
+    if (!deck) return;
     // Re-selecting the current deck retries it when it failed to load.
-    if (deck && (deck.id !== this.data.currentDeck?.id || !this.data.isDeckLoaded)) {
+    if (deck.id !== this.data.currentDeck?.id || !this.data.isDeckLoaded) {
       // Focus indices and mode are restored from persisted state via the
       // setCurrentDeck/clampToLoadedDeck effects in +page.svelte.
-      this.runTask(this.data.selectDeck(deck));
+      this.runTask(this.onSwitchDeck(() => this.data.selectDeck(deck)));
+    } else {
+      this.onKeepDeck?.();
     }
   }
 

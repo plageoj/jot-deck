@@ -123,6 +123,7 @@ export async function openWebBackend(): Promise<DatabaseBackend> {
   return {
     ...createWebBackend((command) => client.send(command)),
     watchChanges: changes.watch,
+    isTemporary: () => !webDatabaseStatus.current?.persistent,
   };
 }
 

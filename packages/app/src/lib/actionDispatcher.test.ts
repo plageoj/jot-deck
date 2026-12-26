@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { DeckData } from "#lib/deckData.svelte.ts";
 import type { FocusManager } from "#lib/focusManager.svelte.ts";
+import type { OpenDeck } from "./deckSwitch";
 import { makeCard, makeColumn, makeDeck } from "./__fixtures__/models";
 import { boardState } from "./__fixtures__/boardBackend";
 import { setupBoard } from "./__fixtures__/boardHarness";
@@ -30,12 +31,14 @@ function makeKeyEvent(opts: {
   key: string;
   ctrl?: boolean;
   shift?: boolean;
+  alt?: boolean;
   target?: HTMLElement;
 }): KeyboardEvent {
   const event = new KeyboardEvent("keydown", {
     key: opts.key,
     ctrlKey: opts.ctrl ?? false,
     shiftKey: opts.shift ?? false,
+    altKey: opts.alt ?? false,
     cancelable: true,
   });
   Object.defineProperty(event, "target", {
@@ -403,6 +406,25 @@ describe("ActionDispatcher.executeCommand", () => {
     expect(boardState.createDeckCalls).toBe(1);
   });
 
+  it.each(["newDeck", "restoreOnboarding"])(
+    "%s leaves it to the page when to create and to open the deck",
+    async (action) => {
+      const current = data.currentDeck;
+      const onSwitchDeck = vi.fn(async (_open: OpenDeck) => {});
+      dispatcher.onSwitchDeck = onSwitchDeck;
+      dispatcher.executeCommand(action);
+      await flushPromises();
+      expect(boardState.createDeckCalls).toBe(0);
+      const [open] = onSwitchDeck.mock.calls[0];
+      await open(async () => false);
+      expect(boardState.createDeckCalls).toBe(1);
+      expect(data.decks).toHaveLength(2);
+      expect(data.currentDeck?.id).toBe(current?.id);
+      await open(async () => true);
+      expect(data.currentDeck?.id).not.toBe(current?.id);
+    },
+  );
+
   it("restoreOnboarding rebuilds the Getting Started deck and closes the palette", async () => {
     await dispatcher.executeCommand("restoreOnboarding");
     await flushPromises();
@@ -578,6 +600,18 @@ describe("ActionDispatcher.handleKeydown routing", () => {
     focus.focusMode = "column";
     focus.focusedColumnIndex = 0;
     dispatcher = new ActionDispatcher(data, focus);
+  });
+
+  it.each([
+    [true, false, 0],
+    [false, true, 1],
+  ])("with ignoresHistoryKeys %s, takes Alt+Right: %s", async (ignores, isTaken, column) => {
+    dispatcher.ignoresHistoryKeys = ignores;
+    const event = makeKeyEvent({ key: "ArrowRight", alt: true });
+    dispatcher.handleKeydown(event);
+    await flushPromises();
+    expect(event.defaultPrevented).toBe(isTaken);
+    expect(focus.focusedColumnIndex).toBe(column);
   });
 
   it.each(["column", "card"] as const)("renames the deck with `R` in %s focus", async (mode) => {

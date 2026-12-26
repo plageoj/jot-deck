@@ -12,7 +12,7 @@
     type CompletionContext,
     type CompletionResult,
   } from "@codemirror/autocomplete";
-  import { TAG_PATTERN, type EditEntry } from "#lib/types.ts";
+  import { TAG_PATTERN, type EditEntry, type OpenEditor } from "#lib/types.ts";
   import { isTauri } from "#lib/db/index.ts";
   import { isMac } from "#lib/platform.ts";
   import { settingsStore } from "#lib/settings.svelte.ts";
@@ -23,11 +23,11 @@
     onSave: (content: string, release: boolean, cursor: number) => Promise<boolean>;
     onCancel: () => Promise<boolean>;
     onExitEdit?: () => void;
-    onRegisterExit?: (exit: (() => Promise<boolean>) | null) => void;
+    onRegisterEditor?: (editor: OpenEditor | null) => void;
     onTagSuggestions?: (prefix: string) => Promise<{ name: string }[]>;
   }
 
-  let { content, entry = "start", onSave, onCancel, onExitEdit, onRegisterExit, onTagSuggestions }: Props =
+  let { content, entry = "start", onSave, onCancel, onExitEdit, onRegisterEditor, onTagSuggestions }: Props =
     $props();
 
   let editorContainer: HTMLDivElement;
@@ -38,6 +38,12 @@
 
   function getContent(): string {
     return view?.state.doc.toString() ?? content;
+  }
+
+  /** `content` is what was saved last. A new card left blank is discarded. */
+  function hasUnsavedChanges(): boolean {
+    const current = getContent();
+    return current !== content && (current + content).trim() !== "";
   }
 
   function getCursor(): number {
@@ -106,7 +112,7 @@
   }
 
   onMount(() => {
-    onRegisterExit?.(saveAndExit);
+    onRegisterEditor?.({ exit: saveAndExit, hasUnsavedChanges });
     const vimEnabled = settingsStore.state.vimEnabled;
 
     if (vimEnabled) {
@@ -300,7 +306,7 @@
   });
 
   onDestroy(() => {
-    onRegisterExit?.(null);
+    onRegisterEditor?.(null);
     // The route normally asks this editor to save before replacing it. Retain
     // this fallback for external unmounts, and keep its terminal callback
     // bound to this editor instance.

@@ -22,7 +22,8 @@ type NonSqlMethod =
   | "listActivity"
   | "restoreChanges"
   | "applyRestoreSteps"
-  | "watchChanges";
+  | "watchChanges"
+  | "isTemporary";
 
 export type OperationName = Exclude<keyof DatabaseBackend, NonSqlMethod>;
 

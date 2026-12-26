@@ -41,8 +41,7 @@ async function openTwoTabs(context: BrowserContext) {
     const card = await callDatabase(mine, "createCard", { column_id: ids.A, content });
     ids[content] = card.id;
   }
-  await mine.evaluate((id) => localStorage.setItem("jot-deck:last-deck-id", id), deck.id);
-  await mine.reload();
+  await mine.goto(`/d/${deck.id}`);
   const theirs = await openTab(context);
   const watcher = await openTab(context);
   for (const page of [mine, theirs, watcher]) {

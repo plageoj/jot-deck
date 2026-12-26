@@ -179,6 +179,9 @@ export interface DatabaseBackend {
    * is. Optional: only backends that several clients use at once offer it. */
   mergeSettings?(key: string, changes: SettingsChange[]): Promise<void>;
 
+  /** Whether the data is gone after a reload. Optional: it is not if left out. */
+  isTemporary?(): boolean;
+
   /** Call `listener` when another client changed the data. Returns how to stop.
    * Changes made since the backend was opened are reported at once. Optional:
    * the desktop app is told through Tauri events instead. */

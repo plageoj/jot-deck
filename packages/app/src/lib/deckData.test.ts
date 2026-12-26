@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import type { Card, Column, ReporterConfig } from "#lib/types.ts";
+import type { DatabaseBackend } from "./db/types";
 import { makeCard, makeColumn, makeDeck } from "./__fixtures__/models";
 import {
   deckState as state,
@@ -135,6 +136,49 @@ describe("DeckData deck lifecycle", () => {
     await fresh.init();
 
     expect(fresh.currentDeck?.id).toBe("second");
+  });
+
+  describe("with a deck in the URL", () => {
+    async function open(requested: string | null) {
+      state.decks = [makeDeck("first"), makeDeck("second"), makeDeck("third")];
+      localStorage.setItem("jot-deck:last-deck-id", "second");
+      const fresh = new DeckData();
+      fresh.getRequestedDeckId = () => requested;
+      await fresh.init();
+      return fresh;
+    }
+
+    it.each([
+      ["third", "third"],
+      [null, "second"],
+    ])("for %s opens %s", async (requested, opened) => {
+      const fresh = await open(requested);
+      expect(fresh.currentDeck?.id).toBe(opened);
+      expect(fresh.error).toBeNull();
+    });
+
+    it("tells when it does not exist", async () => {
+      const fresh = await open("gone");
+      expect(fresh.currentDeck?.id).toBe("first");
+      expect(fresh.error).toContain("was not found");
+    });
+
+    it("says nothing if decks never outlive a reload", async () => {
+      const backend: Partial<DatabaseBackend> = mockBackend;
+      backend.isTemporary = () => true;
+      const fresh = await open("gone");
+      delete backend.isTemporary;
+      expect(fresh.currentDeck?.id).toBe("first");
+      expect(fresh.error).toBeNull();
+    });
+
+    it("says nothing on top of a failed load", async () => {
+      const load = vi.spyOn(mockBackend, "getColumnsByDeck").mockRejectedValue(new Error("broken"));
+      const fresh = await open("gone");
+      load.mockRestore();
+      expect(fresh.deckLoadError).toContain("broken");
+      expect(fresh.error).toBeNull();
+    });
   });
 
   it("publishes the selected deck to the shared settings for the MCP bridge", async () => {
