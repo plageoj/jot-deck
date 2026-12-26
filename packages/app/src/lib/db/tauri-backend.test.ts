@@ -64,6 +64,25 @@ describe("TauriBackend reporter surface", () => {
     expect(invoke).toHaveBeenCalledWith("get_deck_snapshot", { deckId: "deck-1" });
   });
 
+  it("maps the activity operations to Tauri commands", async () => {
+    await backend.listActivity("deck-1", null, 500);
+    expect(invoke).toHaveBeenCalledWith("list_activity", {
+      deckId: "deck-1",
+      cardId: null,
+      limit: 500,
+    });
+
+    await backend.restoreChanges(["c1"], { content: "now" });
+    expect(invoke).toHaveBeenCalledWith("restore_changes", {
+      changeIds: ["c1"],
+      confirmed: { content: "now" },
+    });
+
+    const steps = [{ kind: "delete_card", card_id: "card-1" }];
+    await backend.applyRestoreSteps(steps);
+    expect(invoke).toHaveBeenCalledWith("apply_restore_steps", { steps });
+  });
+
   it("lists running reporters", async () => {
     await backend.listRunningReporters();
     expect(invoke).toHaveBeenCalledWith("list_running_reporters");

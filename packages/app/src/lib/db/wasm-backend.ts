@@ -20,7 +20,10 @@ import {
   type Column,
   type Card,
   type Tag,
+  type ActivityPage,
   type ReporterConfig,
+  type RestoreReport,
+  type RestoreStepsResult,
 } from "../types";
 import type {
   DatabaseBackend,
@@ -1072,6 +1075,24 @@ export class WasmBackend implements DatabaseBackend {
 
   async stopReporter(): Promise<void> {
     throw new Error("Reporters are only available in the desktop app.");
+  }
+
+  // ========================================
+  // Activity Operations
+  // ========================================
+
+  // Only external processes are recorded in the change history, and none can
+  // reach the browser's database.
+  async listActivity(): Promise<ActivityPage> {
+    return { changes: [], labels: {}, has_more: false };
+  }
+
+  async restoreChanges(): Promise<RestoreReport> {
+    throw new Error("External changes are only recorded in the desktop app.");
+  }
+
+  async applyRestoreSteps(): Promise<RestoreStepsResult> {
+    throw new Error("External changes are only recorded in the desktop app.");
   }
 
   // ========================================

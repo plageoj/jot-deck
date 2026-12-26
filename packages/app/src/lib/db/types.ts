@@ -5,7 +5,18 @@
  * allowing different implementations (Tauri/Rust or WASM SQLite).
  */
 
-import type { Deck, Column, Card, Tag, ReporterConfig } from "../types";
+import type {
+  ActivityPage,
+  Card,
+  ChangeValue,
+  Column,
+  Deck,
+  ReporterConfig,
+  RestoreReport,
+  RestoreStep,
+  RestoreStepsResult,
+  Tag,
+} from "../types";
 
 export interface CreateDeckParams {
   name: string;
@@ -29,6 +40,9 @@ export interface DeckContents {
   columns: Column[];
   cardsByColumn: Record<string, Card[]>;
   tags: Tag[];
+  /** Cards whose current content was written by an external overwrite. Absent
+   * on backends without external writers. */
+  rewrittenCardIds?: string[];
 }
 
 /** Result of a conditional content write. A refusal is an expected outcome, not
@@ -161,4 +175,14 @@ export interface DatabaseBackend {
   stopReporter(reporterId: string): Promise<void>;
   /** Ids of Reporters currently running. */
   listRunningReporters(): Promise<string[]>;
+
+  // Activity operations (008-mcp-server.md). Desktop-only: nothing writes to
+  // the browser/WASM database from outside, so its history is always empty.
+  /** The newest `limit` external writes to a deck, or to one card. */
+  listActivity(deckId: string, cardId: string | null, limit: number): Promise<ActivityPage>;
+  /** Restore external writes, newest first. `confirmed` is the current value the
+   * user agreed to replace, for a single change that was edited since. */
+  restoreChanges(changeIds: string[], confirmed?: ChangeValue): Promise<RestoreReport>;
+  /** Undo or redo a restore. */
+  applyRestoreSteps(steps: RestoreStep[]): Promise<RestoreStepsResult>;
 }

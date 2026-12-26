@@ -21,6 +21,12 @@ vi.mock("sql.js/dist/sql-wasm-browser.wasm?url", async () => {
 describe("WasmBackend reporter surface", () => {
   const backend = new WasmBackend();
 
+  it("has an empty activity and nothing to restore", async () => {
+    expect(await backend.listActivity()).toEqual({ changes: [], labels: {}, has_more: false });
+    await expect(backend.restoreChanges()).rejects.toThrow("desktop app");
+    await expect(backend.applyRestoreSteps()).rejects.toThrow("desktop app");
+  });
+
   it("reports no registered or running reporters", async () => {
     expect(await backend.listReporters()).toEqual([]);
     expect(await backend.listRunningReporters()).toEqual([]);
