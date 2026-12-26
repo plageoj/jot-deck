@@ -352,9 +352,9 @@ export class DeckData {
   /**
    * Show what was changed outside this window: the deck list, and the deck on
    * screen or, if that was deleted, another one. `mayCommit` is asked right
-   * before anything changes on screen.
+   * before anything changes on screen. False when the change is not on screen.
    */
-  async applyExternalChange(mayCommit: () => boolean): Promise<void> {
+  async applyExternalChange(mayCommit: () => boolean): Promise<boolean> {
     // Superseding a load that one of the user's own actions waits for would make
     // the action continue on the board from before it.
     while (this.deckLoad) await this.deckLoad;
@@ -367,9 +367,9 @@ export class DeckData {
       } while (localEdits !== this.localEdits);
     } catch (e) {
       this.error = `Failed to reload decks: ${e}`;
-      return;
+      return false;
     }
-    if (!mayCommit()) return;
+    if (!mayCommit()) return false;
 
     this.decks = decks;
     const previous = this.currentDeck;
@@ -377,8 +377,7 @@ export class DeckData {
     if (current) {
       this.currentDeck = current;
       while (this.deckLoad) await this.deckLoad;
-      await this.refreshDeck(mayCommit);
-      return;
+      return this.refreshDeck(mayCommit);
     }
     if (previous) FocusManager.clearStateFor(previous.id);
     await this.leaveDeletedDeck();
@@ -388,6 +387,7 @@ export class DeckData {
         `The deck "${previous.name}" was deleted outside this window.` +
         (this.currentDeck ? ` Now showing "${this.currentDeck.name}".` : "");
     }
+    return true;
   }
 
   /** The deck on screen is gone from `decks`: show another one, if any. */

@@ -334,9 +334,17 @@ describe("decks after an external change", () => {
   });
 
   it("reports a failure to read them", async () => {
-    vi.spyOn(backend, "getAllDecks").mockRejectedValue(new Error("offline"));
-    await apply();
+    vi.spyOn(backend, "getAllDecks").mockRejectedValueOnce(new Error("offline"));
+    expect(await apply()).toBe(false);
     expect(data.error).toBe("Failed to reload decks: Error: offline");
+    expect(await apply()).toBe(true);
+  });
+
+  it("reports a failure to read the board", async () => {
+    vi.spyOn(backend, "getDeckSnapshot").mockRejectedValueOnce(new Error("offline"));
+    expect(await apply()).toBe(false);
+    expect(data.error).toBe("Failed to reload deck: Error: offline");
+    expect(await apply()).toBe(true);
   });
 });
 
@@ -386,7 +394,7 @@ describe("an external change at a bad moment", () => {
   });
 
   it("does not supersede the load an own action waits for", async () => {
-    let applied: Promise<void> | undefined;
+    let applied: Promise<boolean> | undefined;
     whileLoading(async () => void (applied = apply()));
     expect(await data.refreshDeck()).toBe(true);
     await applied;

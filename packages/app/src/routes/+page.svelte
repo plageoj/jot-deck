@@ -289,8 +289,13 @@
     !data.restoring;
   const externalChanges = new ExternalChangeApplier({
     isFree: isBoardFree,
-    apply: (mayApply) =>
-      Promise.all([data.applyExternalChange(mayApply), settingsStore.refresh()]),
+    apply: async (mayApply) => {
+      const [isLoaded] = await Promise.all([
+        data.applyExternalChange(mayApply),
+        settingsStore.refresh(),
+      ]);
+      return isLoaded;
+    },
   });
   $effect(() => {
     const tick = data.externalChangeTick;

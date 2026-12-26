@@ -3,13 +3,13 @@ import { ExternalChangeApplier } from "./externalChangeApplier";
 
 let isFree: boolean;
 /** Finishes the reload under way, which then asks whether it may show it. */
-let finish: (() => boolean)[];
+let finish: ((isLoaded?: boolean) => boolean)[];
 const apply = vi.fn(
   (mayApply: () => boolean) =>
-    new Promise<void>((resolve) => {
-      finish.push(() => {
+    new Promise<boolean>((resolve) => {
+      finish.push((isLoaded = true) => {
         const answer = mayApply();
-        resolve();
+        resolve(isLoaded);
         return answer;
       });
     }),
@@ -56,5 +56,26 @@ describe("ExternalChangeApplier", () => {
     void applier.update(1);
     expect(apply).toHaveBeenCalledTimes(2);
     expect(finish[1]()).toBe(true);
+  });
+
+  it("repeats a failed reload, but not until it is called again", async () => {
+    void applier.update(1);
+    finish[0](false);
+    await settle();
+    expect(apply).toHaveBeenCalledOnce();
+    void applier.update(1);
+    expect(apply).toHaveBeenCalledTimes(2);
+    finish[1]();
+    await settle();
+    void applier.update(1);
+    expect(apply).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads a change that arrived during a failed reload", async () => {
+    void applier.update(1);
+    void applier.update(2);
+    finish[0](false);
+    await settle();
+    expect(apply).toHaveBeenCalledTimes(2);
   });
 });
