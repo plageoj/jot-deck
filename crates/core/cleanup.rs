@@ -43,9 +43,10 @@ pub fn cleanup_with_threshold(conn: &mut Connection, threshold: &str) -> Result<
         params![threshold],
     )?;
 
-    // 3. 削除対象の Column を物理削除（所属する Card は既に削除済み、または連動削除で削除されている）
+    // 3. 削除対象の Column を物理削除。Card が残っている Column は外部キー制約で消せず、
+    //    失敗するとこのトランザクション全体が戻ってしまうため飛ばす
     result.deleted_columns = tx.execute(
-        "DELETE FROM columns WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
+        "DELETE FROM columns WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT column_id FROM cards)",
         params![threshold],
     )?;
 
@@ -215,6 +216,48 @@ mod tests {
         assert_eq!(result.deleted_cards, 2);
         assert!(column::get_by_id(&conn, &col.id).is_err());
         assert!(card::get_by_id(&conn, &standalone.id).unwrap().deleted_at.is_some());
+    }
+
+    #[test]
+    fn test_cleanup_skips_columns_that_still_hold_a_card() {
+        let mut conn = create_in_memory().unwrap();
+        let d = deck::create(
+            &conn,
+            NewDeck {
+                name: "Test".to_string(),
+                sort_order: SortOrder::default(),
+            },
+        )
+        .unwrap();
+        let [holding, empty] = ["Holding", "Empty"].map(|name| {
+            column::create(
+                &conn,
+                NewColumn {
+                    deck_id: d.id.clone(),
+                    name: name.to_string(),
+                },
+            )
+            .unwrap()
+        });
+        let live = card::create(
+            &conn,
+            NewCard {
+                column_id: holding.id.clone(),
+                content: "Live".to_string(),
+            },
+        )
+        .unwrap();
+        // The repository refuses to leave a live card in a deleted column, so
+        // write the state an older version could leave behind directly.
+        let old_date = (Utc::now() - Duration::days(31)).to_rfc3339();
+        conn.execute("UPDATE columns SET deleted_at = ?1", params![old_date])
+            .unwrap();
+
+        let result = cleanup_old_deleted(&mut conn).unwrap();
+        assert_eq!(result.deleted_columns, 1);
+        assert!(column::get_by_id(&conn, &empty.id).is_err());
+        assert!(column::get_by_id(&conn, &holding.id).is_ok());
+        assert!(card::get_by_id(&conn, &live.id).is_ok());
     }
 
     #[test]

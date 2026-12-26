@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use ulid::Ulid;
 
@@ -51,13 +51,36 @@ fn get_next_position(conn: &Connection, column_id: &str) -> Result<i32> {
     Ok(max_pos.unwrap_or(-1) + 1)
 }
 
+/// 削除済みの Column に生きた Card を置く操作を拒否する。置いた Card は盤面にもゴミ箱にも
+/// 出ず、Column の物理削除も外部キー制約で失敗するため。確認と書き込みの間に別プロセスが
+/// Column を削除できないよう、書き込みと同じトランザクション内で呼ぶ。
+/// GUI の undo はこの "Column is deleted" の文言で判別するため、変えるなら両方変える。
+fn reject_deleted_column(conn: &Connection, column_id: &str) -> Result<()> {
+    let deleted: Option<bool> = conn
+        .query_row(
+            "SELECT deleted_at IS NOT NULL FROM columns WHERE id = ?1",
+            params![column_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if deleted == Some(true) {
+        return Err(JotDeckError::InvalidOperation(
+            "Column is deleted".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Card を作成する
 pub fn create(conn: &Connection, new_card: NewCard) -> Result<Card> {
     let id = Ulid::generate().to_string();
     let now = Utc::now();
-    let position = get_next_position(conn, &new_card.column_id)?;
 
-    conn.execute(
+    let tx = crate::db::write_tx(conn)?;
+    reject_deleted_column(&tx, &new_card.column_id)?;
+    let position = get_next_position(&tx, &new_card.column_id)?;
+
+    tx.execute(
         "INSERT INTO cards (id, column_id, content, score, position, created_at, updated_at) VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6)",
         params![
             &id,
@@ -69,7 +92,9 @@ pub fn create(conn: &Connection, new_card: NewCard) -> Result<Card> {
         ],
     )?;
 
-    tag::sync_card_tags(conn, &id, &new_card.content)?;
+    tag::sync_card_tags(&tx, &id, &new_card.content)?;
+
+    tx.commit()?;
 
     Ok(Card {
         id,
@@ -91,10 +116,11 @@ pub fn create_at_position(conn: &Connection, new_card: NewCard, position: i32) -
     let id = Ulid::generate().to_string();
     let now = Utc::now();
 
-    // 末尾より後ろを指定されても欠番を作らないよう [0, 末尾] に丸める
-    let position = position.clamp(0, get_next_position(conn, &new_card.column_id)?);
-
     let tx = crate::db::write_tx(conn)?;
+    reject_deleted_column(&tx, &new_card.column_id)?;
+
+    // 末尾より後ろを指定されても欠番を作らないよう [0, 末尾] に丸める
+    let position = position.clamp(0, get_next_position(&tx, &new_card.column_id)?);
 
     // 挿入位置以降の Card の position を +1 する
     tx.execute(
@@ -606,6 +632,7 @@ pub fn move_to_column(conn: &Connection, id: &str, new_column_id: &str) -> Resul
     let old_column_id = &card.column_id;
 
     let tx = crate::db::write_tx(conn)?;
+    reject_deleted_column(&tx, new_column_id)?;
 
     // 元の Column 内の position を詰める
     tx.execute(
@@ -816,6 +843,7 @@ pub fn restore(conn: &Connection, id: &str) -> Result<Card> {
     let restore_position = card.position.clamp(0, get_next_position(conn, &card.column_id)?);
 
     let tx = crate::db::write_tx(conn)?;
+    reject_deleted_column(&tx, &card.column_id)?;
 
     // 復元位置以降の Card の position を +1 する
     tx.execute(
@@ -1523,5 +1551,61 @@ mod tests {
             vec![recent.id.clone()]
         );
         assert_eq!(ids(get_deleted_by_deck(&conn, &deck_id).unwrap()), vec![recent.id]);
+    }
+
+    #[test]
+    fn test_live_cards_are_kept_out_of_deleted_columns() {
+        let conn = create_in_memory().unwrap();
+        let deck = deck::create(
+            &conn,
+            NewDeck {
+                name: "Test".to_string(),
+                sort_order: SortOrder::default(),
+            },
+        )
+        .unwrap();
+        let new_column = |name: &str| {
+            column::create(
+                &conn,
+                NewColumn {
+                    deck_id: deck.id.clone(),
+                    name: name.to_string(),
+                },
+            )
+            .unwrap()
+        };
+        let new_card = |column_id: &str| NewCard {
+            column_id: column_id.to_string(),
+            content: "Card".to_string(),
+        };
+        let gone = new_column("Gone");
+        let kept = new_column("Kept");
+        let trashed = create(&conn, new_card(&gone.id)).unwrap();
+        let first = create(&conn, new_card(&kept.id)).unwrap();
+        let second = create(&conn, new_card(&kept.id)).unwrap();
+        soft_delete(&conn, &trashed.id).unwrap();
+        column::soft_delete(&conn, &gone.id).unwrap();
+
+        let results = [
+            create(&conn, new_card(&gone.id)),
+            create_at_position(&conn, new_card(&gone.id), 0),
+            move_to_column(&conn, &first.id, &gone.id),
+            restore(&conn, &trashed.id),
+        ];
+        for result in results {
+            assert!(matches!(result, Err(JotDeckError::InvalidOperation(_))));
+        }
+
+        assert!(get_by_column_id(&conn, &gone.id).unwrap().is_empty());
+        let kept_ids: Vec<_> = get_by_column_id(&conn, &kept.id)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.id, c.position))
+            .collect();
+        assert_eq!(kept_ids, [(first.id, 0), (second.id, 1)]);
+
+        // Restoring the column first makes the card restorable again.
+        column::restore(&conn, &gone.id).unwrap();
+        restore(&conn, &trashed.id).unwrap();
     }
 }
