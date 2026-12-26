@@ -1,23 +1,12 @@
-import { describe, it, expect, vi } from "vitest";
-import { WasmBackend } from "./wasm-backend";
+import { describe, it, expect } from "vitest";
+import type { DatabaseBackend } from "./types";
+import { createInProcessBackend } from "./__fixtures__/inProcessBackend";
 
 // The web demo runs entirely on this backend, so deletion, restore and
 // reordering must follow the same rules as the Rust core (docs/002).
 
-// jsdom cannot fetch the Vite asset path, so hand sql.js the same bundled
-// binary inline (Node's fetch supports data: URLs).
-vi.mock("sql.js/dist/sql-wasm-browser.wasm?url", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { createRequire } = await import("node:module");
-  const require = createRequire(import.meta.url);
-  const binary = readFileSync(require.resolve("sql.js/dist/sql-wasm-browser.wasm"));
-  return {
-    default: `data:application/wasm;base64,${binary.toString("base64")}`,
-  };
-});
-
 async function board(columnNames: string[], cardsPerColumn: number) {
-  const backend = new WasmBackend();
+  const backend = createInProcessBackend();
   const deck = await backend.createDeck({ name: "Restore deck" });
   const columns = [];
   for (const name of columnNames) {
@@ -33,11 +22,11 @@ async function board(columnNames: string[], cardsPerColumn: number) {
   return { backend, deck, columns };
 }
 
-async function contents(backend: WasmBackend, columnId: string) {
+async function contents(backend: DatabaseBackend, columnId: string) {
   return (await backend.getCardsByColumn(columnId)).map((card) => [card.content, card.position]);
 }
 
-describe("WasmBackend column delete and restore", () => {
+describe("Web backend column delete and restore", () => {
   it("restores only the cards deleted with the column, at the end of the deck", async () => {
     const { backend, deck, columns } = await board(["A", "B", "C"], 3);
     const [, b] = columns;
@@ -79,7 +68,7 @@ describe("WasmBackend column delete and restore", () => {
   });
 });
 
-describe("WasmBackend card restore", () => {
+describe("Web backend card restore", () => {
   it("puts a deleted card back in its original slot", async () => {
     const { backend, columns } = await board(["A"], 3);
     const [{ column, cards }] = columns;
@@ -111,7 +100,7 @@ describe("WasmBackend card restore", () => {
   });
 });
 
-describe("WasmBackend reordering keeps positions gap-free", () => {
+describe("Web backend reordering keeps positions gap-free", () => {
   it("moveCard shifts the cards in between", async () => {
     const { backend, columns } = await board(["A"], 4);
     const [{ column, cards }] = columns;
