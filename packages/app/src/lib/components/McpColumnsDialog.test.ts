@@ -88,6 +88,21 @@ describe("McpColumnsDialog", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
+  it("copies nothing when the selection changes while the config is generated", async () => {
+    const { getMcpConfig } = renderDialog();
+    let finish = (_snippet: string) => {};
+    getMcpConfig.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    await fireEvent.click(checkbox("Inbox"));
+    await fireEvent.click(copyButton());
+    await fireEvent.click(checkbox("Todo"));
+    // A second submit while the first is pending is ignored.
+    await fireEvent.click(copyButton());
+    expect(getMcpConfig).toHaveBeenCalledTimes(1);
+    finish("{}");
+    expect((await screen.findByRole("alert")).textContent).toContain("selection changed");
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
   it("reports a failed clipboard write", async () => {
     writeText.mockRejectedValueOnce(new Error("denied"));
     renderDialog();

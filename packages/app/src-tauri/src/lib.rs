@@ -474,12 +474,17 @@ fn mcp_config_env(
 ) -> CommandResult<serde_json::Value> {
     let mut env = serde_json::json!({ "JOT_DECK_DB_PATH": db_path });
     if let Some(columns) = write_columns {
-        if columns.iter().all(|id| id.trim().is_empty()) {
+        let ids: Vec<&str> = columns
+            .iter()
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty())
+            .collect();
+        if ids.is_empty() {
             return Err(CommandError {
                 message: "Select at least one column to limit writes to.".to_string(),
             });
         }
-        env["JOT_DECK_WRITE_COLUMNS"] = columns.join(",").into();
+        env["JOT_DECK_WRITE_COLUMNS"] = ids.join(",").into();
     }
     Ok(env)
 }
@@ -689,7 +694,7 @@ mod tests {
             mcp_config_env("a.db", None).unwrap(),
             json(r#"{ "JOT_DECK_DB_PATH": "a.db" }"#)
         );
-        let columns = ["01A".to_string(), "01B".to_string()];
+        let columns = ["01A".to_string(), " ".to_string(), "01B".to_string()];
         assert_eq!(
             mcp_config_env("a.db", Some(&columns)).unwrap(),
             json(r#"{ "JOT_DECK_DB_PATH": "a.db", "JOT_DECK_WRITE_COLUMNS": "01A,01B" }"#)

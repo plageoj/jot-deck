@@ -16,6 +16,7 @@
   let picked = $state<string[]>([]);
   let copied = $state(false);
   let error = $state<string | null>(null);
+  let copying = false;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Private columns are closed to every connection, so they can't be picked;
@@ -40,13 +41,26 @@
 
   async function copy(event: SubmitEvent) {
     event.preventDefault();
-    if (selectedIds.length === 0) return;
-    const ids = selectedIds;
+    if (selectedIds.length === 0 || copying) return;
+    copying = true;
     error = null;
+    try {
+      await copyLimitedTo(selectedIds);
+    } finally {
+      copying = false;
+    }
+  }
+
+  async function copyLimitedTo(ids: string[]) {
+    const isStale = () => ids.join() !== selectedIds.join();
     // Never fall back to a snippet without the limit the user asked for.
     const snippet = await getMcpConfig(ids);
     if (snippet === null) {
       error = "Couldn't generate the config. Nothing was copied.";
+      return;
+    }
+    if (isStale()) {
+      error = "The selection changed. Nothing was copied.";
       return;
     }
     try {
@@ -55,8 +69,8 @@
       error = "Couldn't write to the clipboard. Nothing was copied.";
       return;
     }
-    // The selection changed while copying: the clipboard no longer matches it.
-    if (ids.join() !== selectedIds.join()) return;
+    // Changed during the write: the clipboard no longer matches the selection.
+    if (isStale()) return;
     copied = true;
     clearTimeout(resetTimer);
     resetTimer = setTimeout(() => (copied = false), 1500);
