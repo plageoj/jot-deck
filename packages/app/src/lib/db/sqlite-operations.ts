@@ -185,11 +185,7 @@ export class SqliteOperations implements DatabaseOperations {
     const newName = name ?? current.name;
     // Empty description string clears to NULL; undefined leaves it unchanged.
     const newDescription =
-      description === undefined
-        ? current.description
-        : description === ""
-          ? null
-          : description;
+      description === undefined ? current.description : description || null;
     // Same limit as the Tauri command: a stored description passes unchanged,
     // and an undo / redo (`restore`) may write back an over-limit one.
     if (!restore && newDescription !== null && newDescription !== current.description) {

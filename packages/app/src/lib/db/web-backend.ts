@@ -21,8 +21,8 @@ export async function openWebBackend(): Promise<DatabaseBackend> {
 
 // Reporters are child processes speaking over stdio (007-reporter-protocol.md),
 // which the browser cannot spawn.
-async function rejectReporterWrite(): Promise<never> {
-  throw new Error("Reporters are only available in the desktop app.");
+function rejectReporterWrite(): Promise<never> {
+  return Promise.reject(new Error("Reporters are only available in the desktop app."));
 }
 
 /** Build a backend that answers every SQL operation through `send`. */
