@@ -5,6 +5,7 @@ pub mod deck;
 pub mod deck_scope;
 pub mod history;
 pub mod query;
+pub mod restore;
 pub mod setting;
 pub mod tag;
 pub mod write;

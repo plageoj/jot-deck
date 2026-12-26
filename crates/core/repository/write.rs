@@ -242,7 +242,7 @@ fn preceding_id(ordered: &[String], id: &str) -> Value {
 }
 
 /// カードの位置（所属カラム＋直前のカード）。
-fn card_placement(conn: &Connection, card_id: &str) -> Result<Value> {
+pub(super) fn card_placement(conn: &Connection, card_id: &str) -> Result<Value> {
     let c = card::get_by_id(conn, card_id)?;
     let siblings: Vec<String> = card::get_by_column_id(conn, &c.column_id)?
         .into_iter()
@@ -255,7 +255,7 @@ fn card_placement(conn: &Connection, card_id: &str) -> Result<Value> {
 }
 
 /// カラムの位置（直前のカラム）。
-fn column_placement(conn: &Connection, deck_id: &str, column_id: &str) -> Result<Value> {
+pub(super) fn column_placement(conn: &Connection, deck_id: &str, column_id: &str) -> Result<Value> {
     let siblings: Vec<String> = column::get_by_deck_id(conn, deck_id)?
         .into_iter()
         .map(|c| c.id)
@@ -264,7 +264,7 @@ fn column_placement(conn: &Connection, deck_id: &str, column_id: &str) -> Result
 }
 
 /// `update_column` が変えうるカラム属性。
-fn column_attrs(c: &Column) -> Value {
+pub(super) fn column_attrs(c: &Column) -> Value {
     json!({ "name": c.name, "description": c.description, "private": c.private })
 }
 
