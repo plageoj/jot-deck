@@ -26,7 +26,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use jot_deck_core::access::{self, AccessError, AccessPolicy, Written, DEFAULT_MAX_WRITES_PER_MIN};
+use jot_deck_core::access::{self, AccessError, AccessPolicy, WriteOp, DEFAULT_MAX_WRITES_PER_MIN};
 use jot_deck_core::deck_scope::DeckScope;
 use jot_deck_core::history::Author;
 use jot_deck_core::write::WriteScope;
@@ -296,16 +296,10 @@ impl Bridge {
             "search_cards" => access::search_cards(&self.conn, &self.policy, &args),
             "recent_cards" => access::recent_cards(&self.conn, &self.policy, &args),
             "describe_deck" => access::describe_deck(&self.conn, &self.policy, &args),
-            "append_card" => self.write("append_card", access::append_card, &args),
-            "patch_card" => self.write("patch_card", access::patch_card, &args),
-            "move_card" => self.write("move_card", access::move_card, &args),
-            "delete_card" => self.write("delete_card", access::delete_card, &args),
-            "ensure_column" => self.write("ensure_column", access::ensure_column, &args),
-            "update_column" => self.write("update_column", access::update_column, &args),
-            "move_column" => self.write("move_column", access::move_column, &args),
-            other => {
-                return error_response(id, -32602, &format!("Unknown tool: {}", other));
-            }
+            other => match WRITE_TOOLS.iter().find(|t| t.op.name == other) {
+                Some(tool) => self.write(&tool.op, &args),
+                None => return error_response(id, -32602, &format!("Unknown tool: {}", other)),
+            },
         };
 
         match result {
@@ -322,18 +316,13 @@ impl Bridge {
     /// Run a write tool and log it to stderr for connection attribution (008).
     /// stdout carries JSON-RPC, so audit lines go to stderr where MCP hosts
     /// capture them. The capability / rate-limit gates run inside the op.
-    fn write(
-        &self,
-        tool: &str,
-        op: fn(&Connection, &AccessPolicy, &Author, &Value) -> Result<Written, AccessError>,
-        args: &Value,
-    ) -> Result<Value, AccessError> {
-        let written = op(&self.conn, &self.policy, &self.author(), args)?;
+    fn write(&self, op: &WriteOp, args: &Value) -> Result<Value, AccessError> {
+        let written = op.run(&self.conn, &self.policy, &self.author(), args)?;
         eprintln!(
             "[jot-deck-mcp] conn={} deck={} {} target={}",
             self.connection_id,
             written.deck_id,
-            tool,
+            op.name,
             written.effect.target()
         );
         Ok(written.result)
@@ -432,28 +421,37 @@ impl Bridge {
 
 // ---- tool schema ----
 
+/// A write tool: the shared operation (which carries its capability) and the
+/// definition advertised for it.
+struct WriteTool {
+    op: WriteOp,
+    def: fn() -> Value,
+}
+
+/// Every write tool. `tools/list` and `tools/call` both read this table, so a
+/// tool is callable only if listed here, always under its operation's capability.
+const WRITE_TOOLS: &[WriteTool] = &[
+    WriteTool { op: access::APPEND_CARD, def: append_card_def },
+    WriteTool { op: access::PATCH_CARD, def: patch_card_def },
+    WriteTool { op: access::MOVE_CARD, def: move_card_def },
+    WriteTool { op: access::DELETE_CARD, def: delete_card_def },
+    WriteTool { op: access::ENSURE_COLUMN, def: ensure_column_def },
+    WriteTool { op: access::UPDATE_COLUMN, def: update_column_def },
+    WriteTool { op: access::MOVE_COLUMN, def: move_column_def },
+];
+
 impl Bridge {
     /// Tools this connection exposes: the read surface always, plus each write
     /// tool whose capability is enabled (denied verbs are hidden so the agent
     /// won't attempt them → 008).
     fn tool_defs(&self) -> Vec<Value> {
-        let caps = self.policy.capabilities();
         let mut defs = read_tool_defs();
-        if caps.append {
-            defs.push(append_card_def());
-        }
-        if caps.edit {
-            defs.push(patch_card_def());
-            defs.push(move_card_def());
-        }
-        if caps.delete {
-            defs.push(delete_card_def());
-        }
-        if caps.structure {
-            defs.push(ensure_column_def());
-            defs.push(update_column_def());
-            defs.push(move_column_def());
-        }
+        defs.extend(
+            WRITE_TOOLS
+                .iter()
+                .filter(|t| t.op.is_allowed(&self.policy))
+                .map(|t| (t.def)()),
+        );
         defs
     }
 }
@@ -1076,6 +1074,38 @@ mod tests {
         assert!(names.contains(&"patch_card".to_string()));
         let resp = call(&bridge, 1, "append_card", json!({ "column_id": col_id, "content": "x" }));
         assert_eq!(resp["result"]["isError"], true);
+    }
+
+    #[test]
+    fn write_tool_definitions_match_their_operations() {
+        for tool in WRITE_TOOLS {
+            assert_eq!((tool.def)()["name"], tool.op.name);
+        }
+    }
+
+    #[test]
+    fn each_denied_capability_hides_exactly_its_tools() {
+        let (all, _) = bridge_with_config(BridgeConfig::default());
+        let all = tool_names(&all);
+        for (capability, hidden) in [
+            ("append", vec!["append_card"]),
+            ("edit", vec!["patch_card", "move_card"]),
+            ("delete", vec!["delete_card"]),
+            ("structure", vec!["ensure_column", "update_column", "move_column"]),
+        ] {
+            let config = BridgeConfig {
+                capabilities: capabilities_from_deny_env(capability),
+                ..Default::default()
+            };
+            let (bridge, _) = bridge_with_config(config);
+            let expected: Vec<String> = all
+                .iter()
+                .filter(|n| !hidden.contains(&n.as_str()))
+                .cloned()
+                .collect();
+            assert_eq!(tool_names(&bridge), expected, "denying {capability}");
+            assert_eq!(expected.len() + hidden.len(), all.len());
+        }
     }
 
     #[test]
