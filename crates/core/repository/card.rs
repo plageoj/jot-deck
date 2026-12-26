@@ -620,7 +620,8 @@ pub fn update_score(conn: &Connection, id: &str, delta: i32) -> Result<Card> {
 
 /// Card を別の Column に移動する
 pub fn move_to_column(conn: &Connection, id: &str, new_column_id: &str) -> Result<Card> {
-    let card = get_by_id(conn, id)?;
+    let tx = crate::db::write_tx(conn)?;
+    let card = get_by_id(&tx, id)?;
 
     if card.deleted_at.is_some() {
         return Err(JotDeckError::InvalidOperation(
@@ -631,7 +632,6 @@ pub fn move_to_column(conn: &Connection, id: &str, new_column_id: &str) -> Resul
     let now = Utc::now();
     let old_column_id = &card.column_id;
 
-    let tx = crate::db::write_tx(conn)?;
     reject_deleted_column(&tx, new_column_id)?;
 
     // 元の Column 内の position を詰める
@@ -822,7 +822,8 @@ pub fn discard_empty(conn: &Connection, id: &str, holder: &str) -> Result<()> {
 
 /// Card を復元する（元の位置に挿入）
 pub fn restore(conn: &Connection, id: &str) -> Result<Card> {
-    let card = get_by_id(conn, id)?;
+    let tx = crate::db::write_tx(conn)?;
+    let card = get_by_id(&tx, id)?;
 
     if card.deleted_at.is_none() {
         return Err(JotDeckError::InvalidOperation(
@@ -838,12 +839,11 @@ pub fn restore(conn: &Connection, id: &str) -> Result<Card> {
         ));
     }
 
+    reject_deleted_column(&tx, &card.column_id)?;
+
     let now = Utc::now();
     // 削除後に他の Card も減っていれば保存位置は末尾を越えうる。欠番を作らないよう丸める
-    let restore_position = card.position.clamp(0, get_next_position(conn, &card.column_id)?);
-
-    let tx = crate::db::write_tx(conn)?;
-    reject_deleted_column(&tx, &card.column_id)?;
+    let restore_position = card.position.clamp(0, get_next_position(&tx, &card.column_id)?);
 
     // 復元位置以降の Card の position を +1 する
     tx.execute(
