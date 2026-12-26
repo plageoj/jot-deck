@@ -336,7 +336,8 @@ fn plan_card_deletion(conn: &Connection, record: &ChangeRecord) -> Result<Plan> 
         return Ok(Err(RestoreOutcome::AlreadyRestored));
     }
     Ok(match live_column(conn, &card.column_id)? {
-        Err(_) => Err(RestoreOutcome::ColumnInTrash),
+        Err(RestoreOutcome::InTrash) => Err(RestoreOutcome::ColumnInTrash),
+        Err(outcome) => Err(outcome),
         Ok(_) => Ok(RestoreStep::RestoreCard { card_id: card.id }),
     })
 }
