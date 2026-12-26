@@ -112,6 +112,20 @@
     });
   }
 
+  /** The recorded key as the row will show it once applied. */
+  function pendingLabel(): string {
+    const unchangedDefault =
+      editing?.kind === "default"
+        ? DEFAULT_KEYBINDINGS.find(
+            (b) => signatureOf(b) === editingExclude && b.sequence === pendingSequence,
+          )
+        : undefined;
+    return formatBinding({
+      sequence: pendingSequence,
+      ctrlOnly: unchangedDefault?.ctrlOnly,
+    });
+  }
+
   let filter = $state("");
 
   let defaultSections = $derived.by(() => {
@@ -331,7 +345,7 @@
 
 <!-- The key-capture box: a focusable span that records normalized key tokens. -->
 {#snippet captureSpan(
-  sequence: string,
+  label: string,
   blocked: boolean,
   handler: (e: KeyboardEvent) => void,
 )}
@@ -344,14 +358,14 @@
     use:autofocus
     onkeydown={handler}
   >
-    {sequence ? formatBinding({ sequence }) : "Press keys…"}
+    {label || "Press keys…"}
   </span>
 {/snippet}
 
 <!-- Remap capture: capture box + apply/cancel. Shared by default & custom rows. -->
 {#snippet remapCapture()}
   <span class="kb-capture-wrap">
-    {@render captureSpan(pendingSequence, editingBlocked, handleRemapKeydown)}
+    {@render captureSpan(pendingLabel(), editingBlocked, handleRemapKeydown)}
     <button
       type="button"
       class="kb-mini-btn"
@@ -424,7 +438,7 @@
             {/each}
           </select>
           {#if addCapturing}
-            {@render captureSpan(addSequence, addBlocked, handleAddKeydown)}
+            {@render captureSpan(formatBinding({ sequence: addSequence }), addBlocked, handleAddKeydown)}
             <button
               type="button"
               class="kb-mini-btn"
