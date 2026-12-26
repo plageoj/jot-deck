@@ -340,6 +340,16 @@ describe("decks after an external change", () => {
     expect(await apply()).toBe(true);
   });
 
+  it("reports a failure to read the deck shown instead of a deleted one", async () => {
+    await backend.createDeck({ name: "Other" });
+    await backend.deleteDeck(deck.id);
+    vi.spyOn(backend, "getDeckSnapshot").mockRejectedValueOnce(new Error("offline"));
+    expect(await apply()).toBe(false);
+    expect(data.currentDeck?.name).toBe("Other");
+    expect(await apply()).toBe(true);
+    expect(data.isDeckLoaded).toBe(true);
+  });
+
   it("reports a failure to read the board", async () => {
     vi.spyOn(backend, "getDeckSnapshot").mockRejectedValueOnce(new Error("offline"));
     expect(await apply()).toBe(false);

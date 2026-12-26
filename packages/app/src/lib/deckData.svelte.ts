@@ -387,7 +387,7 @@ export class DeckData {
         `The deck "${previous.name}" was deleted outside this window.` +
         (this.currentDeck ? ` Now showing "${this.currentDeck.name}".` : "");
     }
-    return true;
+    return this.currentDeck === null || this.isDeckLoaded;
   }
 
   /** The deck on screen is gone from `decks`: show another one, if any. */
