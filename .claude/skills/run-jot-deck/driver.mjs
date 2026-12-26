@@ -102,7 +102,7 @@ async function createFreshDeckWithColumn(page) {
   await page.keyboard.press("Escape"); // leave any palette -> column focus
 }
 
-// Settings live in the (in-memory) DB, not localStorage, so they can't be
+// Settings live in the DB, not localStorage, so they can't be
 // seeded before load — flip the checkbox in the Settings dialog instead. The
 // change applies to editors opened afterwards. Open/close it with the keyboard
 // (Ctrl+, / Escape): closing via the × button leaves focus on the header's

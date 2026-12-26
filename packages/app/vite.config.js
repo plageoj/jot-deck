@@ -35,6 +35,9 @@ export default defineConfig(async () => ({
     },
   },
 
+  // The E2E tests run a second dev server, which must not share this directory.
+  cacheDir: process.env.VITE_CACHE_DIR || undefined,
+
   // Recommended by the package: it finds its .wasm file relative to its own
   // module, so serve it as published instead of pre-bundled.
   optimizeDeps: {

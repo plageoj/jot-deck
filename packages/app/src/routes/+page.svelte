@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy, tick } from "svelte";
+  import { onMount, onDestroy, tick, type Component } from "svelte";
   import {
     AboutDialog,
     ActivityPalette,
@@ -68,6 +68,14 @@
   let showTouchNotice = $state(
     !isTauri && window.matchMedia("(pointer: coarse) and (max-width: 768px)").matches,
   );
+
+  // Loaded on demand, so that the desktop app gets none of the browser database.
+  let DatabaseNotices = $state.raw<Component<{ deckName: string | null }> | null>(null);
+  if (!isTauri) {
+    import("#lib/components/DatabaseNotices.svelte")
+      .then((module) => (DatabaseNotices = module.default))
+      .catch((e) => console.error("Failed to load the database notices:", e));
+  }
 
   if (isTauri) {
     import("@tauri-apps/api/app")
@@ -444,6 +452,10 @@
     <DemoBanner />
   {/if}
   <UpdateBanner />
+  <!-- The error screen below already tells what these would. -->
+  {#if DatabaseNotices && !data.databaseError}
+    <DatabaseNotices deckName={data.currentDeck?.name ?? null} />
+  {/if}
   <header class="header">
     <h1>{data.currentDeck?.name ?? "Jot Deck"}</h1>
     <button onclick={() => focus.openPalette("deck")} title="Manage Decks ({formatBinding({ sequence: 'Ctrl+P' })})"
@@ -478,6 +490,12 @@
 
   {#if data.loading}
     <div class="status">Loading...</div>
+  {:else if data.databaseError}
+    <div class="status error" role="alert">
+      <p>Jot Deck could not open its database.</p>
+      <p>{data.databaseError}</p>
+      <button onclick={() => location.reload()}>Reload</button>
+    </div>
   {:else if data.deckLoadError}
     <div class="status error" role="alert">
       <p>{data.deckLoadError}</p>

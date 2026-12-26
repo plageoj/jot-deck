@@ -18,6 +18,8 @@ import type {
   CreateCardParams,
   ReplaceContentResult,
   DeleteCardResult,
+  DeckSeed,
+  FirstDeck,
 } from "./types";
 import type { DatabaseOperations } from "./db-protocol";
 import { columnDescriptionError } from "../columnRename";
@@ -68,6 +70,18 @@ export class SqliteOperations implements DatabaseOperations {
     );
 
     return this.getDeck(id);
+  }
+
+  ensureFirstDeck(seed: DeckSeed): FirstDeck {
+    const created = this.db.selectValue("SELECT EXISTS (SELECT 1 FROM decks)") === 0;
+    if (created) {
+      const deck = this.createDeck({ name: seed.name });
+      for (const { name, cards } of seed.columns) {
+        const column = this.createColumn({ deck_id: deck.id, name });
+        for (const content of cards) this.createCard({ column_id: column.id, content });
+      }
+    }
+    return { decks: this.getAllDecks(), created };
   }
 
   updateDeck(

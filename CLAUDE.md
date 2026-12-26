@@ -12,7 +12,7 @@ Jot Deck is a keyboard-centric, local-first note-taking app with a TweetDeck-sty
 ```bash
 pnpm install          # Install dependencies
 pnpm tauri dev        # Start the desktop app (Tauri + Vite dev server)
-pnpm dev              # Start only the Vite dev server (frontend on :1420, WASM SQLite backend in the browser)
+pnpm dev              # Start only the Vite dev server (frontend on :1420, WASM SQLite saved in the browser; open /?db=memory for an empty throwaway DB)
 pnpm web:dev          # Start landing page dev server
 ```
 
@@ -22,7 +22,7 @@ When starting work in a fresh worktree, run `pnpm install` from the repository r
 ```bash
 pnpm --filter app test        # Run frontend tests in watch mode
 pnpm --filter app test:run    # Run frontend tests once
-pnpm --filter app test:e2e    # Run Playwright E2E tests (browser + WASM SQLite)
+pnpm --filter app test:e2e    # Run Playwright E2E tests (browser + WASM SQLite; starts dev servers on :1420 and :1422)
 ```
 
 To launch and drive the app headlessly (screenshots, keybinding checks), use the
@@ -106,7 +106,7 @@ Each worktree keeps its own `target/`, so Rust build artifacts do not collide. P
 ### Frontend (packages/app/src)
 - **Components** (`src/lib/components/`): Deck, Column, Card, CardEditor (CodeMirror 6, optional Vim mode), VirtualList, palettes (Command/Column/Tag/Trash/Activity, DeckSwitcher) and dialogs (Settings, Keybindings, Reporters, About)
 - **Types** (`src/lib/types.ts`): TypeScript interfaces mirroring Rust models (Deck, Column, Card)
-- **DB backends** (`src/lib/db/`): `tauri-backend.ts` (Tauri `invoke` into the Rust core) and `web-backend.ts` (used automatically when not running inside Tauri — browser dev, E2E and the web demo), which forwards every call to a Web Worker (`db-worker.ts`) running the official SQLite WASM build. The SQL is in `sqlite-operations.ts`; each write runs as one transaction (`sqlite-executor.ts`). Vitest runs the same code in Node without a Worker
+- **DB backends** (`src/lib/db/`): `tauri-backend.ts` (Tauri `invoke` into the Rust core) and `web-backend.ts` (used automatically when not running inside Tauri — browser dev, E2E and the web demo), which forwards every call to a Web Worker (`db-worker.ts`) running the official SQLite WASM build. The SQL is in `sqlite-operations.ts`; each write runs as one transaction (`sqlite-executor.ts`). The database is saved in the browser and shared by all tabs: one tab's Worker opens it and the others relay to that one (`db-coordinator.ts`, `docs/010-web-app.md`). When the schema changes, append a migration (`sqlite-schema.ts`); when an operation's arguments or result change, raise `PROTOCOL_VERSION` (`relay-protocol.ts`). Vitest runs the same code in Node without a Worker
 - **Keybindings** (`src/lib/keybindings.ts`, `keyProcessor.ts`): Vim+Twitter-style keybinding system with focus modes (column/card/edit/command) and user overrides
 - **State & actions**: `deckData.svelte.ts` (deck data), `focusManager.svelte.ts` (focus state), `actionDispatcher.svelte.ts` + `boardActionExecutors.ts` (keybinding actions), `cardEditSessions.ts` (edit sessions), `settings.svelte.ts` (settings persisted in the DB)
 - **Tutorial** (`src/lib/tutorial/`, `src/lib/components/tutorial/`): Lazy-loaded hands-on tutorial that watches the board and never takes its keys
@@ -116,7 +116,7 @@ Each worktree keeps its own `target/`, so Rust build artifacts do not collide. P
 - `models.rs` - Data models: Deck, Column, Card, Tag with ULID IDs
 - `db.rs` - SQLite connection setup (file-based or in-memory)
 - `repository/` - CRUD operations for each entity (deck, column, card, tag, setting), plus the deck-scoped `query` (reads) / `write` (writes) layer, `deck_scope` resolution, `history` / `restore` (recorded external writes and putting them back from the GUI), and the `access` layer (connection policy + every agent operation) shared by the MCP bridge and the Reporter host
-- `cleanup.rs` - Physical deletion of soft-deleted items after 30 days
+- `cleanup.rs` - Physical deletion of soft-deleted items after 30 days (mirrored for the browser in `sqlite-cleanup.ts`)
 
 ### Tauri Bridge (packages/app/src-tauri)
 - Exposes `jot-deck-core` functionality to the frontend via Tauri commands
@@ -160,6 +160,7 @@ Read the `docs/` folder first to understand the specification:
 - `docs/007-reporter-protocol.md` - Reporter protocol (local-first streaming input adapters that append cards via stdio/JSON-RPC)
 - `docs/008-mcp-server.md` - Jot Deck as an MCP server (exposing Deck write/read to general agents like Claude via a stdio bridge)
 - `docs/009-web-demo.md` - Web demo (non-persistent browser sandbox served from the WASM SQLite backend)
+- `docs/010-web-app.md` - Web version (database saved in the browser and shared by several tabs)
 
 ### Before Creating a PR
 1. Run type checks: `pnpm --filter app check`

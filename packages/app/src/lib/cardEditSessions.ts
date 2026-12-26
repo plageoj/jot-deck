@@ -42,6 +42,7 @@ export class CardEditSessions {
   /** A release waits for an already-started renewal before unlocking. */
   private readonly leaseRenewals = new Map<EditSession, Promise<void>>();
   private readonly releasing = new Set<EditSession>();
+  private readonly saves = new Map<EditSession, Promise<unknown>>();
 
   constructor(private readonly options: CardEditSessionsOptions) {}
 
@@ -62,9 +63,24 @@ export class CardEditSessions {
     return this.sessions.get(session.cardId) === session;
   }
 
+  /** Settles, never rejecting, when the save under way does. The next one needs
+   * the version that it leaves. */
+  pendingSave(session: EditSession): Promise<unknown> | undefined {
+    return this.saves.get(session);
+  }
+
   /** Commit content with the session's owner and version. `release` is
-   * :wq/Ctrl+Enter; a failed save keeps the session so it can be retried. */
-  async save(session: EditSession, content: string, release: boolean): Promise<Card> {
+   * :wq/Ctrl+Enter; a failed save keeps the session so it can be retried. Not
+   * to be called while another save is under way. */
+  save(session: EditSession, content: string, release: boolean): Promise<Card> {
+    const saving = this.runSave(session, content, release).finally(() =>
+      this.saves.delete(session),
+    );
+    this.saves.set(session, saving.catch(() => {}));
+    return saving;
+  }
+
+  private async runSave(session: EditSession, content: string, release: boolean): Promise<Card> {
     try {
       const updated = release
         ? await this.saveAndRelease(session, content)

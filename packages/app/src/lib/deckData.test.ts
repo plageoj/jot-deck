@@ -783,6 +783,85 @@ describe("DeckData card edit sessions", () => {
     await data.finishCardEdit(session!);
   });
 
+  describe("saves that overlap", () => {
+    let version: number;
+    let answer: (() => void)[];
+
+    beforeEach(async () => {
+      version = 0;
+      answer = [];
+      state.cardsByColumn = new Map([
+        ["col-active", [{ ...makeCard("card-1", "col-active", { content: "old" }), updated_at: "v0" }]],
+      ]);
+      await data.refreshDeck();
+      // Like the database: a save fails unless it names the current version.
+      const save =
+        (locked_by: string | null) =>
+        (_id: string, _owner: string, content: string, expected: string) =>
+          new Promise<Card>((resolve, reject) => {
+            answer.push(() => {
+              if (expected !== `v${version}`) reject(new Error("Card was modified"));
+              else {
+                const card = makeCard("card-1", "col-active", { content });
+                resolve({ ...card, updated_at: `v${++version}`, locked_by });
+              }
+            });
+          });
+      vi.spyOn(mockBackend, "updateCardContentCasOwned").mockImplementation(save("user"));
+      vi.spyOn(mockBackend, "updateCardContentCasAndRelease").mockImplementation(save(null));
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it("run one after another, each on the version the last one left", async () => {
+      const session = (await data.startCardEdit("card-1"))!;
+      const saves = [
+        data.saveCardEdit(session, "first"),
+        data.saveCardEdit(session, "second"),
+        data.saveCardEdit(session, "third", true),
+      ];
+      for (const count of [1, 2, 3]) {
+        await vi.waitFor(() => expect(answer).toHaveLength(count));
+        answer[count - 1]();
+      }
+      expect(await Promise.all(saves)).toEqual([true, true, true]);
+      expect(data.error).toBeNull();
+      expect(data.findCardContent("card-1")).toBe("third");
+
+      const undo = vi.spyOn(mockBackend, "replaceCardContent");
+      await data.history.undo();
+      await data.history.undo();
+      expect(undo.mock.calls).toEqual([
+        ["card-1", "third", "second"],
+        ["card-1", "second", "first"],
+      ]);
+    });
+
+    it("send the next one in the moment the last one is answered", async () => {
+      // In between, nothing would warn about leaving the page.
+      const tags = vi.spyOn(mockBackend, "getTagsByDeck").mockReturnValue(new Promise(() => {}));
+      const session = (await data.startCardEdit("card-1"))!;
+      void data.saveCardEdit(session, "first");
+      void data.saveCardEdit(session, "second", true);
+      await vi.waitFor(() => expect(answer).toHaveLength(1));
+      answer[0]();
+      await vi.waitFor(() => expect(answer).toHaveLength(2));
+      expect(tags).toHaveBeenCalled();
+    });
+
+    it("go on after one fails", async () => {
+      const session = (await data.startCardEdit("card-1"))!;
+      const saves = [data.saveCardEdit(session, "first"), data.saveCardEdit(session, "second", true)];
+      await vi.waitFor(() => expect(answer).toHaveLength(1));
+      version = 1;
+      answer[0]();
+      version = 0;
+      await vi.waitFor(() => expect(answer).toHaveLength(2));
+      answer[1]();
+      expect(await Promise.all(saves)).toEqual([false, true]);
+    });
+  });
+
   it("reports a failed release and lets the caller retry it", async () => {
     const session = await data.startCardEdit("card-1");
     const release = vi

@@ -1,5 +1,5 @@
 import type { Database } from "@sqlite.org/sqlite-wasm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OperationName } from "./db-protocol";
 import { SqliteExecutor } from "./sqlite-executor";
 import { openMemoryDatabase } from "./sqlite-open";
@@ -71,6 +71,44 @@ describe("SqliteExecutor transactions", () => {
       "Deck not found: missing",
     );
     expect(executor.execute("createDeck", [{ name: "Next" }])).toMatchObject({ name: "Next" });
+  });
+});
+
+describe("SqliteExecutor.executeOnce", () => {
+  const key = (number: number) => ({ clientId: "tab", number });
+  const createDeck = (number: number, name: string) =>
+    executor.executeOnce(key(number), "createDeck", [{ name }]);
+  const deckNames = () => db.selectValues("SELECT name FROM decks ORDER BY rowid");
+
+  it("answers a repeated write with its recorded outcome", () => {
+    const outcome = createDeck(1, "Once");
+    expect(outcome).toMatchObject({ ok: true, value: { name: "Once" } });
+    // Whoever has the database open by then.
+    executor = new SqliteExecutor(db);
+    expect(createDeck(1, "Once")).toEqual(outcome);
+    expect(createDeck(2, "Next")).toMatchObject({ ok: true });
+    expect(createDeck(1, "Once")).toBeNull();
+    expect(deckNames()).toEqual(["Once", "Next"]);
+  });
+
+  it("numbers the writes of each client on their own", () => {
+    createDeck(1, "A");
+    executor.executeOnce({ clientId: "other", number: 1 }, "createDeck", [{ name: "B" }]);
+    executor.forgetClientsExcept(["other"]);
+    expect(deckNames()).toEqual(["A", "B"]);
+    expect(db.selectValues("SELECT client_id FROM applied_writes")).toEqual(["other"]);
+  });
+
+  it("stores neither the write nor its record when recording fails", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    failOn("INSERT ON applied_writes");
+    const failure = { ok: false, error: { message: expect.stringContaining("injected") } };
+    expect(createDeck(1, "Lost")).toMatchObject(failure);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(deckNames()).toEqual([]);
+    db.exec("DROP TRIGGER fail");
+    expect(createDeck(1, "Again")).toMatchObject({ ok: true });
+    expect(deckNames()).toEqual(["Again"]);
   });
 });
 

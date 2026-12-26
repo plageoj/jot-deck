@@ -4,14 +4,15 @@ import { expect, Page } from "@playwright/test";
 // The editor opens ready for input (Insert mode when Vim is enabled), so type
 // directly — pressing 'i' first would insert a literal "i".
 export async function typeInEditor(page: Page, text: string) {
+  await expect(page.locator(".cm-editor.cm-focused")).toBeVisible();
   await page.keyboard.type(text, { delay: 30 });
-  await page.waitForTimeout(100);
 }
 
 // Helper to save and exit editor with Ctrl+Enter
 export async function saveAndExitEditor(page: Page) {
   await page.keyboard.press("Control+Enter");
-  await page.waitForTimeout(300);
+  // It closes once the card is saved.
+  await expect(page.locator(".cm-editor")).toHaveCount(0);
 }
 
 // Wait for the app to finish loading (WASM init + onboarding deck creation)
@@ -19,7 +20,9 @@ export async function waitForAppLoad(page: Page) {
   await page.goto("/");
   // The h1 shows the current deck name (e.g. "Getting Started" from onboarding)
   await expect(page.locator("h1")).toBeVisible();
-  // Wait for WASM SQLite to initialize and data to load
+  // On a busy machine, opening the database takes longer than any fixed wait.
+  // Until the board or a message with a button is there, keys are ignored.
+  await expect(page.locator(".deck, .status button").first()).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1000);
 }
 

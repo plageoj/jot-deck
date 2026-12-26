@@ -1,7 +1,19 @@
 import type { Database } from "@sqlite.org/sqlite-wasm";
-import { OPERATIONS, type OperationName } from "./db-protocol";
+import {
+  OPERATIONS,
+  serializeError,
+  type DatabaseOutcome,
+  type OperationName,
+} from "./db-protocol";
 import { SqliteOperations } from "./sqlite-operations";
-import { createSchema } from "./sqlite-schema";
+import { migrateSchema } from "./sqlite-schema";
+
+/** Identifies a write across the times it is sent. `number` grows with every
+ * new write of the client. */
+export interface WriteKey {
+  clientId: string;
+  number: number;
+}
 
 /**
  * Runs operations against an opened database, whatever storage it was opened
@@ -12,17 +24,73 @@ export class SqliteExecutor {
   private readonly operations: SqliteOperations;
 
   constructor(private readonly db: Database) {
-    createSchema(db);
+    migrateSchema(db);
     this.operations = new SqliteOperations(db);
   }
 
   execute(operation: OperationName, args: unknown[]): unknown {
+    const run = this.prepare(operation, args);
+    return OPERATIONS[operation] === "write" ? this.db.transaction("IMMEDIATE", run) : run();
+  }
+
+  /**
+   * Run a write unless it ran before, in which case its recorded outcome is
+   * returned. Null means the client already has the answer and has moved on:
+   * this is a late copy of the message, to be dropped.
+   */
+  executeOnce(key: WriteKey, operation: OperationName, args: unknown[]): DatabaseOutcome | null {
+    const applied = this.db.selectArray(
+      "SELECT write_number, outcome FROM applied_writes WHERE client_id = ?",
+      [key.clientId],
+    ) as [number, string] | undefined;
+    if (applied && key.number < applied[0]) return null;
+    if (applied && key.number === applied[0]) return JSON.parse(applied[1]) as DatabaseOutcome;
+
+    try {
+      const run = this.prepare(operation, args);
+      return this.db.transaction("IMMEDIATE", () => {
+        const outcome: DatabaseOutcome = { ok: true, value: run() };
+        // In the write's own transaction: either both are stored or neither.
+        this.record(key, outcome);
+        return outcome;
+      });
+    } catch (error) {
+      const outcome: DatabaseOutcome = { ok: false, error: serializeError(error) };
+      // The write was rolled back, so running it again would be safe for the
+      // data. It is recorded anyway because a second run could succeed after
+      // the user was told that it failed.
+      try {
+        this.record(key, outcome);
+      } catch (recordError) {
+        console.warn("[db] Failed to record a rejected write:", recordError);
+      }
+      return outcome;
+    }
+  }
+
+  /** Drop what `executeOnce` recorded for clients that cannot send again. */
+  forgetClientsExcept(clientIds: string[]): void {
+    this.db.exec({
+      sql: "DELETE FROM applied_writes WHERE client_id NOT IN (SELECT value FROM json_each(?))",
+      bind: [JSON.stringify(clientIds)],
+    });
+  }
+
+  private record(key: WriteKey, outcome: DatabaseOutcome): void {
+    this.db.exec({
+      sql: `INSERT INTO applied_writes (client_id, write_number, outcome) VALUES (?, ?, ?)
+            ON CONFLICT(client_id) DO UPDATE
+            SET write_number = excluded.write_number, outcome = excluded.outcome`,
+      bind: [key.clientId, key.number, JSON.stringify(outcome)],
+    });
+  }
+
+  private prepare(operation: OperationName, args: unknown[]): () => unknown {
     // The name comes from a message, so do not trust its type.
     if (!Object.hasOwn(OPERATIONS, operation)) {
       throw new Error(`Unknown database operation: ${operation}`);
     }
-    const run = () =>
+    return () =>
       (this.operations[operation] as (...args: unknown[]) => unknown).apply(this.operations, args);
-    return OPERATIONS[operation] === "write" ? this.db.transaction("IMMEDIATE", run) : run();
   }
 }
