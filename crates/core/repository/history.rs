@@ -354,8 +354,17 @@ pub fn activity(
 /// so it reads only the newest overwrite per card through the target index;
 /// `rowid` follows insertion order.
 pub fn rewritten_card_ids(conn: &Connection, deck_id: &str) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT c.id FROM columns col JOIN cards c ON c.column_id = col.id
+    let mut stmt = conn.prepare(REWRITTEN_CARDS)?;
+    let ids = stmt
+        .query_map(params![deck_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
+}
+
+/// `CROSS JOIN` makes SQLite start from the deck's columns. Left to itself it
+/// starts from every live card of every deck (`idx_cards_deleted_at`).
+const REWRITTEN_CARDS: &str = "SELECT c.id
+         FROM columns col CROSS JOIN cards c ON c.column_id = col.id
          WHERE col.deck_id = ?1 AND col.deleted_at IS NULL AND c.deleted_at IS NULL
            AND c.content = (
              SELECT CASE
@@ -366,13 +375,7 @@ pub fn rewritten_card_ids(conn: &Connection, deck_id: &str) -> Result<Vec<String
              FROM change_history h
              WHERE h.target_id = c.id AND h.op IN ('patch_card', 'stream_card')
              ORDER BY h.rowid DESC LIMIT 1
-           )",
-    )?;
-    let ids = stmt
-        .query_map(params![deck_id], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(ids)
-}
+           )";
 
 #[cfg(test)]
 mod tests {
@@ -507,6 +510,25 @@ mod tests {
         card::update_content(&conn, &a.id, "a3").unwrap();
         card::soft_delete(&conn, &a.id).unwrap();
         assert!(marked().is_empty(), "cards in the trash are not on the board");
+    }
+
+    #[test]
+    fn the_mark_query_reads_only_the_decks_own_cards() {
+        let conn = create_in_memory().unwrap();
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {REWRITTEN_CARDS}"))
+            .unwrap()
+            .query_map(["deck"], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let step = |index: &str| {
+            plan.iter()
+                .position(|line| line.contains(index))
+                .unwrap_or_else(|| panic!("{index} is not used: {plan:?}"))
+        };
+        assert!(step("idx_columns_deck_id") < step("idx_cards_column_id"));
+        step("idx_change_history_target");
     }
 
     #[test]

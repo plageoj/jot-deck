@@ -233,7 +233,7 @@ fn replace_card_content(
     card::replace_content(&conn, &id, &expected_content, &content).map_err(Into::into)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn acquire_card_lock(
     state: State<AppState>,
     id: String,
@@ -374,7 +374,7 @@ struct DeckSnapshot {
 /// One round trip for a board (re)load instead of one invoke per column. The
 /// reads share one read transaction, so a concurrent MCP / CLI write cannot
 /// land between them (e.g. a card moved across columns showing up twice).
-#[tauri::command]
+#[tauri::command(async)]
 fn get_deck_snapshot(state: State<AppState>, deck_id: String) -> CommandResult<DeckSnapshot> {
     let guard = get_conn(&state)?;
     // Read-only; dropping it at the end just rolls back.
@@ -397,9 +397,14 @@ fn get_deck_snapshot(state: State<AppState>, deck_id: String) -> CommandResult<D
 }
 
 // ========== Activity Commands ==========
+//
+// Restoring hundreds of changes takes seconds. A plain command runs on the main
+// thread and would freeze the window, so these run on a worker thread
+// (`async`). So do `get_deck_snapshot` and `acquire_card_lock` (lease renewal),
+// which can be called meanwhile and wait for the connection.
 
 /// The newest external writes to a deck, or to one card (008-mcp-server.md).
-#[tauri::command]
+#[tauri::command(async)]
 fn list_activity(
     state: State<AppState>,
     deck_id: String,
@@ -412,7 +417,7 @@ fn list_activity(
 
 /// Restore external writes. `confirmed` is the current value the user agreed to
 /// replace, for a single change that was edited since.
-#[tauri::command]
+#[tauri::command(async)]
 fn restore_changes(
     state: State<AppState>,
     change_ids: Vec<String>,
@@ -423,7 +428,7 @@ fn restore_changes(
 }
 
 /// Undo or redo a restore.
-#[tauri::command]
+#[tauri::command(async)]
 fn apply_restore_steps(
     state: State<AppState>,
     steps: Vec<restore::RestoreStep>,

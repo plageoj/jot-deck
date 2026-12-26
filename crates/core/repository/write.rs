@@ -244,10 +244,7 @@ fn preceding_id(ordered: &[String], id: &str) -> Value {
 /// カードの位置（所属カラム＋直前のカード）。
 pub(super) fn card_placement(conn: &Connection, card_id: &str) -> Result<Value> {
     let c = card::get_by_id(conn, card_id)?;
-    let siblings: Vec<String> = card::get_by_column_id(conn, &c.column_id)?
-        .into_iter()
-        .map(|c| c.id)
-        .collect();
+    let siblings = card::ids_by_column_id(conn, &c.column_id)?;
     Ok(json!({
         "column_id": c.column_id,
         "after_card_id": preceding_id(&siblings, card_id),

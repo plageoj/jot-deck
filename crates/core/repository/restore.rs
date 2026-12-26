@@ -15,6 +15,8 @@
 //! the steps for the opposite direction. This is a GUI operation: it records no
 //! history and is never exposed to agents.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use chrono::Utc;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -340,7 +342,8 @@ fn plan_card_deletion(conn: &Connection, record: &ChangeRecord) -> Result<Plan> 
 }
 
 /// Undoing a column's creation deletes the column with its cards, so a column
-/// that has cards counts as changed and needs a confirmation.
+/// that has cards counts as changed and needs a confirmation. The digest ties
+/// that confirmation to the very cards the column held when it was asked for.
 fn plan_column_creation(
     conn: &Connection,
     record: &ChangeRecord,
@@ -356,7 +359,9 @@ fn plan_column_creation(
     let cards = card::get_by_column_id(conn, &column.id)?;
     let mut current = write::column_attrs(&column);
     current["card_count"] = json!(cards.len());
+    current["cards_digest"] = json!(cards_digest(&cards));
     after.insert("card_count".to_string(), json!(0));
+    after.insert("cards_digest".to_string(), json!(cards_digest(&[])));
     let locked = any_live_lock(&cards);
     Ok(
         match refusal(&current, None, &Value::Object(after), confirmed, locked) {
@@ -550,9 +555,8 @@ fn place_card(conn: &Connection, card_id: &str, to: &CardPlacement) -> Result<St
         column_id: card.column_id.clone(),
         after_card_id: anchor(&placement, "after_card_id"),
     };
-    let others: Vec<String> = card::get_by_column_id(conn, &to.column_id)?
+    let others: Vec<String> = card::ids_by_column_id(conn, &to.column_id)?
         .into_iter()
-        .map(|c| c.id)
         .filter(|id| id != card_id)
         .collect();
     let (index, placed_at_end) = index_after(&others, to.after_card_id.as_deref());
@@ -636,6 +640,16 @@ fn index_after(others: &[String], anchor: Option<&str>) -> (usize, bool) {
 
 fn anchor(placement: &Value, key: &str) -> Option<String> {
     placement.get(key).and_then(Value::as_str).map(String::from)
+}
+
+/// Changes whenever a card is added, removed or edited. Compared only within one
+/// run of the app, so a hash that is stable per build is enough.
+fn cards_digest(cards: &[Card]) -> String {
+    let mut hasher = DefaultHasher::new();
+    for card in cards {
+        (&card.id, &card.content).hash(&mut hasher);
+    }
+    format!("{:016x}", hasher.finish())
 }
 
 fn any_live_lock(cards: &[Card]) -> bool {
@@ -1067,6 +1081,21 @@ mod tests {
             panic!("expected a confirmation");
         };
         assert_eq!(current["card_count"], 1);
+
+        // Same number of cards, but not the ones the confirmation was about.
+        card::update_content(&f.conn, &mine, "edited").unwrap();
+        let RestoreOutcome::Changed { current: edited } = f.restore_last(Some(&current)).0 else {
+            panic!("an edited card needs a new confirmation");
+        };
+        card::soft_delete(&f.conn, &mine).unwrap();
+        let other = new_card(&f.conn, &side, "edited");
+        assert!(matches!(
+            f.restore_last(Some(&edited)).0,
+            RestoreOutcome::Changed { .. }
+        ));
+        card::soft_delete(&f.conn, &other).unwrap();
+        card::restore(&f.conn, &mine).unwrap();
+        card::update_content(&f.conn, &mine, "mine").unwrap();
 
         card::acquire_lock(&f.conn, &mine, "user").unwrap();
         assert_eq!(f.restore_last(Some(&current)).0, RestoreOutcome::Locked);
