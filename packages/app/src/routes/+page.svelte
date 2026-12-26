@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy, tick, type Component } from "svelte";
+  import { onMount, onDestroy, tick, untrack, type Component } from "svelte";
   import {
     AboutDialog,
     ActivityPalette,
@@ -47,6 +47,7 @@
     reportStartup,
     startupTraceEnabled,
   } from "#lib/startupTrace.ts";
+  import { ExternalChangeApplier } from "#lib/externalChangeApplier.ts";
   import { loadCardEditor } from "#lib/cardEditorLoader.ts";
 
   markStartup("page_script");
@@ -125,9 +126,10 @@
   // new deck's saved state). Clamping to actual column/card counts waits for
   // `loadedDeckId` so it runs against the freshly loaded column list.
   let restoredForDeckId = $state<string | null>(null);
+  // Derived, so that renaming the deck does not count as switching it.
+  const currentDeckId = $derived(data.currentDeck?.id ?? null);
   $effect(() => {
-    const deckId = data.currentDeck?.id ?? null;
-    focus.setCurrentDeck(deckId);
+    focus.setCurrentDeck(currentDeckId);
     restoredForDeckId = null;
   });
 
@@ -137,7 +139,7 @@
       !FocusManager.shouldClampForLoadedDeck({
         loaded,
         restoredForDeckId,
-        currentDeckId: data.currentDeck?.id ?? null,
+        currentDeckId,
       })
     ) {
       return;
@@ -264,7 +266,7 @@
           });
         });
     }
-    // React to writes from other processes (CLI / MCP bridge) on the shared DB.
+    // React to writes from other processes (CLI / MCP bridge) or browser tabs.
     void data.watchExternalChanges();
     // Non-blocking and silent on failure (e.g. offline) — a check error only
     // shows in the About dialog, never throws out of mount. A failed check is
@@ -273,22 +275,26 @@
     void updaterStore.check();
   });
 
-  // Apply external-change reloads when a new tick arrives and the user isn't
-  // mid-edit. The effect also reads focusMode, so a change observed while editing
-  // is applied as soon as edit focus ends — no separate flush path. Recording the
-  // consumed tick keeps an unrelated focusMode change from re-triggering a reload.
-  let appliedExternalTick = 0;
+  // Apply external changes when a new tick arrives and nothing is in progress
+  // that a changed board would disturb: an open editor (even without focus), a
+  // column rename, or a list to pick from by position. The effect also reads
+  // that state, so a deferred change is applied as soon as the user is done —
+  // no separate flush path.
+  const isBoardFree = () =>
+    (focus.focusMode === "column" || focus.focusMode === "card") &&
+    editSession === null &&
+    columnRename === null &&
+    !focus.showKeybindings &&
+    // It reloads the board itself once it is done.
+    !data.restoring;
+  const externalChanges = new ExternalChangeApplier({
+    isFree: isBoardFree,
+    apply: (mayApply) =>
+      Promise.all([data.applyExternalChange(mayApply), settingsStore.refresh()]),
+  });
   $effect(() => {
     const tick = data.externalChangeTick;
-    if (focus.focusMode === "edit") return; // defer; re-runs when focusMode changes
-    if (tick === appliedExternalTick) return;
-    appliedExternalTick = tick;
-    // Clamp focus after the reload: an external deletion can leave the focused
-    // column/card index out of range, and the loadedDeckId-based clamp effect
-    // doesn't run because the deck id is unchanged.
-    void data.refreshDeck().then((committed) => {
-      if (committed) focus.clampToLoadedDeck();
-    });
+    if (isBoardFree()) untrack(() => void externalChanges.update(tick));
   });
 
   onDestroy(() => {
@@ -309,6 +315,13 @@
   // commit it, the way a card editor saves before another one opens.
   let columnRename = $state<ColumnRename | null>(null);
   let deletingColumn = $state<Column | null>(null);
+  // External changes do not wait for these confirmations. Once their column or
+  // deck was deleted elsewhere, there is nothing left to confirm.
+  $effect(() => {
+    const [column, deck] = [deletingColumn, deletingDeck];
+    if (column && !data.columns.some(({ id }) => id === column.id)) deletingColumn = null;
+    if (deck && !data.decks.some(({ id }) => id === deck.id)) deletingDeck = null;
+  });
   let trashItems = $state<TrashItem[]>([]);
   let trashRequestId = 0;
 
@@ -540,7 +553,7 @@
             (candidate) => candidate.id === card.id,
           );
           // Discarding it leaves focus on the column's new last card, if any.
-          focus.rememberFocusBeforeNewCard(card.id, "card", focus.focusedCardIndex);
+          focus.rememberFocusBeforeNewCard(card.id, "card", null);
           await startCardEdit(card.id);
         }
       }}

@@ -114,10 +114,13 @@ export interface FakeTab {
   readonly channel: FakeChannel;
   readonly statuses: DatabaseStatus[];
   readonly status: DatabaseStatus;
+  /** How often the UI was told that others changed the data. */
+  readonly changes: number;
   /** Settles when the coordinator answers; never after `close`. */
   call(operation: OperationName, ...args: unknown[]): Promise<DatabaseOutcome>;
   open(): Promise<DatabaseOutcome>;
   update(change: Partial<TabState>): void;
+  resume(): void;
   close(): void;
 }
 
@@ -153,6 +156,7 @@ export async function createBrowser() {
       const answers = new Map<string, (outcome: DatabaseOutcome) => void>();
       let tab: TabState = { visible, deckName };
       let isClosed = false;
+      let changes = 0;
       let opensHere = false;
 
       const post = (message: WorkerOutput) => {
@@ -160,6 +164,8 @@ export async function createBrowser() {
         const output = structuredClone(message);
         if ("status" in output) {
           statuses.push(output.status);
+        } else if ("type" in output) {
+          changes++;
         } else {
           const { id, ...outcome } = output;
           answers.get(id)?.(outcome);
@@ -197,12 +203,16 @@ export async function createBrowser() {
         get status() {
           return statuses.at(-1)!;
         },
+        get changes() {
+          return changes;
+        },
         call: (operation, ...args) => request({ type: "call", operation, args }),
         open: () => request({ type: "open" }),
         update(change) {
           tab = { ...tab, ...change };
           coordinator.updateTab(tab);
         },
+        resume: () => coordinator.resume(),
         close() {
           isClosed = true;
           channel.close();

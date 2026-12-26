@@ -148,3 +148,49 @@ describe("Web backend tags and settings", () => {
     expect(await backend.generateMcpConfig()).toBeNull();
   });
 });
+
+describe("Web backend getDeckSnapshot", () => {
+  it("equals the separate reads", async () => {
+    const deck = await backend.createDeck({ name: "Deck" });
+    const [first, second] = [
+      await backend.createColumn({ deck_id: deck.id }),
+      await backend.createColumn({ deck_id: deck.id }),
+    ];
+    await backend.createCard({ column_id: first.id, content: "a #tag" });
+    expect(await backend.getDeckSnapshot(deck.id)).toEqual({
+      columns: await backend.getColumnsByDeck(deck.id),
+      cardsByColumn: { [first.id]: await backend.getCardsByColumn(first.id), [second.id]: [] },
+      tags: await backend.getTagsByDeck(deck.id),
+    });
+  });
+});
+
+describe("Web backend mergeSettings", () => {
+  const merge = (...changes: { path: string[]; value?: unknown }[]) =>
+    backend.mergeSettings!("app", changes);
+  const stored = async () => JSON.parse((await backend.getSettings("app"))!);
+
+  it("changes only what is named", async () => {
+    await backend.setSettings("app", JSON.stringify({ a: 1, map: { x: "1", y: "2" }, future: [1] }));
+    await merge({ path: ["a"], value: 2 }, { path: ["map", "x"], value: null });
+    await merge({ path: ["map", "y"] }, { path: ["map", "z"], value: "3" });
+    expect(await stored()).toEqual({ a: 2, map: { x: null, z: "3" }, future: [1] });
+  });
+
+  it("skips a change if the value is no longer the expected one", async () => {
+    await backend.setSettings("app", JSON.stringify({ a: 1, b: { x: 1 } }));
+    await backend.mergeSettings!("app", [
+      { path: ["a"], value: 2, expected: 0 },
+      { path: ["b"], value: {}, expected: { x: 1 } },
+      { path: ["c"], value: 3, expected: undefined },
+      { path: ["b", "x"], value: 4, expected: undefined },
+    ]);
+    expect(await stored()).toEqual({ a: 1, b: {}, c: 3 });
+  });
+
+  it.each([null, "{ not json", "[1]", "null"])("starts anew from %s", async (value) => {
+    if (value !== null) await backend.setSettings("app", value);
+    await merge({ path: ["map", "x"], value: "1" }, { path: ["a"], value: true });
+    expect(await stored()).toEqual({ map: { x: "1" }, a: true });
+  });
+});

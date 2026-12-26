@@ -1,5 +1,6 @@
 import type { Card, Column, Deck, ReporterConfig } from "#lib/types.ts";
 import type { DatabaseBackend } from "#lib/db/index.ts";
+import { readDeckSnapshot } from "./deckSnapshot";
 import { makeCard, makeColumn, makeDeck } from "./models";
 
 /**
@@ -97,6 +98,7 @@ export const mockBackend: Partial<DatabaseBackend> = {
   getColumnsByDeck: () => Promise.resolve(deckState.columns),
   getCardsByColumn: (columnId: string) =>
     Promise.resolve(deckState.cardsByColumn.get(columnId) ?? []),
+  getDeckSnapshot: (deckId) => readDeckSnapshot(mockBackend, deckId),
   getTagsByDeck: () => {
     deckState.getTagsByDeckCalls++;
     return Promise.resolve(deckState.tagsByDeck);

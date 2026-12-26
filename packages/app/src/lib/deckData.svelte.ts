@@ -1,4 +1,5 @@
 import {
+  ACTIVE_DECK_SETTING_KEY,
   TAG_PATTERN,
   type Deck,
   type Column,
@@ -10,7 +11,7 @@ import {
   type ChangeValue,
   type RestoreReport,
 } from "#lib/types.ts";
-import { getDatabase, type DatabaseBackend } from "#lib/db/index.ts";
+import { getDatabase, type DatabaseBackend, type DeckContents } from "#lib/db/index.ts";
 import { FocusManager } from "./focusManager.svelte";
 import { StaleUndoError, UndoStack } from "./undoStack";
 import { ReporterStreamController } from "./reporterStream";
@@ -19,6 +20,7 @@ import { CardEditSessions, type EditSession } from "./cardEditSessions";
 import type { ColumnRenameChanges } from "./columnRename";
 import { onboardingDeck } from "./onboardingDeck";
 
+export { ACTIVE_DECK_SETTING_KEY };
 export type { EditSession };
 
 /** Something the user did to the board in this window. Writes by other
@@ -35,24 +37,22 @@ export type BoardEvent =
   | { type: "restored" };
 
 const LAST_DECK_KEY = "jot-deck:last-deck-id";
-/** Shared `settings` key the MCP bridge reads to flag the `active` deck in
- * `list_decks` — a hint for agents, not a default (008-mcp-server.md).
- * Value: the deck ULID as JSON. Keep in sync with `setting::ACTIVE_DECK_KEY`
- * in crates/core. */
-export const ACTIVE_DECK_SETTING_KEY = "active_deck_id";
 
 const CARD_OCCUPIED_MESSAGE =
   "The card is being edited or streamed. Try again when that is finished.";
 const CARD_DELETED_MESSAGE =
   "The card has already been deleted. This step was removed from the history.";
 
+const COLUMN_DELETED_MESSAGE =
+  "The column of this card has been deleted. This step was removed from the history.";
+
+function errorText(error: unknown): string {
+  return String((error as { message?: unknown } | null)?.message ?? error);
+}
+
 /** Everything the board shows for one deck, loaded off-state and committed at once. */
-interface DeckSnapshot {
+interface DeckSnapshot extends DeckContents {
   deckId: string;
-  columns: Column[];
-  cardsByColumn: Record<string, Card[]>;
-  tags: Tag[];
-  rewrittenCardIds?: string[];
 }
 
 function isBlank(content: string): boolean {
@@ -101,6 +101,19 @@ export class DeckData {
   // Bumped by every deck load; only the latest load may commit its snapshot.
   // Session-only control state — never persisted.
   private deckLoadGeneration = 0;
+  /** The load under way, if any. */
+  private deckLoad: Promise<boolean> | null = null;
+  /** Counts what the user's own writes changed here without a load. A load that
+   * began before such a change may lack it, so it starts over. */
+  private localEdits = 0;
+  /** Set by FocusManager, which has to keep focus on the same card. `change`
+   * replaces columns or cards of the board; `isExternal` marks a change that
+   * only brings in what happened outside this window. */
+  aroundBoardChange: ((change: () => void, isExternal: boolean) => void) | null = null;
+  /** Called when an undo or redo brought a card or column back. */
+  onRestored: ((type: "card" | "column", id: string) => void) | null = null;
+  /** Cards and columns that this window deletes, until they are off the board. */
+  private readonly removedHere = new Set<string>();
   // Generic Undo/Redo (001-keybindings.md). Session-scoped — cleared on
   // deck switch in `selectDeck`, never persisted.
   readonly history = new UndoStack();
@@ -184,13 +197,19 @@ export class DeckData {
   async restoreOnboardingDeck(): Promise<Deck | null> {
     try {
       const deck = await this.createOnboardingDeck();
-      this.decks = [deck, ...this.decks];
+      this.addDeck(deck);
       await this.selectDeck(deck);
       return deck;
     } catch (e) {
       this.error = `Failed to restore onboarding deck: ${e}`;
       return null;
     }
+  }
+
+  /** An external change may have put it in the list already. */
+  private addDeck(deck: Deck) {
+    this.localEdits++;
+    this.decks = [deck, ...this.decks.filter(({ id }) => id !== deck.id)];
   }
 
   private getLastDeckId(): string | null {
@@ -247,6 +266,43 @@ export class DeckData {
     );
   }
 
+  private changeBoard(change: () => void, isExternal = false) {
+    const cardsBefore = this.cardsByColumn;
+    if (this.aroundBoardChange) this.aroundBoardChange(change, isExternal);
+    else change();
+    const onBoard = new Set([
+      ...this.columns.map(({ id }) => id),
+      ...Object.values(this.cardsByColumn).flatMap((cards) => cards.map(({ id }) => id)),
+    ]);
+    if (this.onBoardEvent) {
+      const cardIds = Object.entries(cardsBefore).flatMap(([columnId, cards]) =>
+        cards
+          .filter(({ id, content }) => !onBoard.has(id) && !isBlank(content))
+          .filter(({ id }) => this.removedHere.has(id) || this.removedHere.has(columnId))
+          .map(({ id }) => id),
+      );
+      if (cardIds.length > 0) this.onBoardEvent({ type: "cardsDeleted", cardIds });
+    }
+    for (const id of this.removedHere) if (!onBoard.has(id)) this.removedHere.delete(id);
+  }
+
+  /** Whether a card or column that just left the board was deleted by this window. */
+  wasRemovedHere(id: string): boolean {
+    return this.removedHere.has(id);
+  }
+
+  /** Run a deletion of `id`. It is noted beforehand, because an external change
+   * can bring the deletion to the board before its answer arrives. */
+  private async remove<T>(id: string, run: () => Promise<T>): Promise<T> {
+    this.removedHere.add(id);
+    try {
+      return await run();
+    } catch (e) {
+      this.removedHere.delete(id);
+      throw e;
+    }
+  }
+
   /**
    * The single load/commit path for the selected deck (deck switch, external
    * change, and every post-mutation refresh). Loads a complete snapshot without
@@ -254,8 +310,17 @@ export class DeckData {
    * the deck is still selected. Any failed fetch fails the whole snapshot, so
    * a partial result never replaces cards with empty columns: a loaded board is
    * kept as-is (error banner), and an unloaded deck shows the failure view.
+   * `mayCommit` is given for an external change and can still refuse it.
    */
-  async refreshDeck(): Promise<boolean> {
+  refreshDeck(mayCommit?: () => boolean): Promise<boolean> {
+    const load = this.loadDeck(mayCommit).finally(() => {
+      if (this.deckLoad === load) this.deckLoad = null;
+    });
+    this.deckLoad = load;
+    return load;
+  }
+
+  private async loadDeck(mayCommit?: () => boolean): Promise<boolean> {
     const deckId = this.currentDeck?.id;
     if (!deckId) return false;
     const generation = ++this.deckLoadGeneration;
@@ -263,10 +328,15 @@ export class DeckData {
       generation === this.deckLoadGeneration &&
       this.currentDeck?.id === deckId;
     try {
-      const snapshot = await this.loadSnapshot(deckId);
-      if (!isCurrent()) return false;
-      this.commitSnapshot(snapshot);
-      return true;
+      for (;;) {
+        const { localEdits } = this;
+        const snapshot = await this.loadSnapshot(deckId);
+        if (!isCurrent()) return false;
+        if (localEdits !== this.localEdits) continue;
+        if (mayCommit && !mayCommit()) return false;
+        this.changeBoard(() => this.commitSnapshot(snapshot), mayCommit !== undefined);
+        return true;
+      }
     } catch (e) {
       if (!isCurrent()) {
         console.error(`Discarded failed load for deck ${deckId}:`, e);
@@ -277,6 +347,61 @@ export class DeckData {
       }
       return false;
     }
+  }
+
+  /**
+   * Show what was changed outside this window: the deck list, and the deck on
+   * screen or, if that was deleted, another one. `mayCommit` is asked right
+   * before anything changes on screen.
+   */
+  async applyExternalChange(mayCommit: () => boolean): Promise<void> {
+    // Superseding a load that one of the user's own actions waits for would make
+    // the action continue on the board from before it.
+    while (this.deckLoad) await this.deckLoad;
+    let decks: Deck[];
+    try {
+      let localEdits: number;
+      do {
+        ({ localEdits } = this);
+        decks = await this.db.getAllDecks();
+      } while (localEdits !== this.localEdits);
+    } catch (e) {
+      this.error = `Failed to reload decks: ${e}`;
+      return;
+    }
+    if (!mayCommit()) return;
+
+    this.decks = decks;
+    const previous = this.currentDeck;
+    const current = decks.find((deck) => deck.id === previous?.id);
+    if (current) {
+      this.currentDeck = current;
+      while (this.deckLoad) await this.deckLoad;
+      await this.refreshDeck(mayCommit);
+      return;
+    }
+    if (previous) FocusManager.clearStateFor(previous.id);
+    await this.leaveDeletedDeck();
+    // After the switch, which clears the messages about the previous deck.
+    if (previous) {
+      this.error =
+        `The deck "${previous.name}" was deleted outside this window.` +
+        (this.currentDeck ? ` Now showing "${this.currentDeck.name}".` : "");
+    }
+  }
+
+  /** The deck on screen is gone from `decks`: show another one, if any. */
+  private async leaveDeletedDeck(): Promise<void> {
+    if (this.decks.length > 0) {
+      await this.selectDeck(this.decks[0]);
+      return;
+    }
+    this.currentDeck = null;
+    this.loadedDeckId = null;
+    this.deckLoadError = null;
+    this.columns = [];
+    this.cardsByColumn = {};
+    this.deckTags = [];
   }
 
   /** User-initiated reload (Reload Deck command / failure-view retry). Falls
@@ -290,19 +415,7 @@ export class DeckData {
   }
 
   private async loadSnapshot(deckId: string): Promise<DeckSnapshot> {
-    if (this.db.getDeckSnapshot) {
-      return { deckId, ...(await this.db.getDeckSnapshot(deckId)) };
-    }
-    const columns = await this.db.getColumnsByDeck(deckId);
-    const [cardEntries, tags] = await Promise.all([
-      Promise.all(
-        columns.map(
-          async (col) => [col.id, await this.db.getCardsByColumn(col.id)] as const,
-        ),
-      ),
-      this.db.getTagsByDeck(deckId),
-    ]);
-    return { deckId, columns, cardsByColumn: Object.fromEntries(cardEntries), tags };
+    return { deckId, ...(await this.db.getDeckSnapshot(deckId)) };
   }
 
   private commitSnapshot(snapshot: DeckSnapshot) {
@@ -349,18 +462,20 @@ export class DeckData {
     }
   }
 
-  // --- External change observation (008-mcp-server.md) ---
-  // The Rust side polls `PRAGMA data_version` (~1s) and emits `external-db-change`
-  // when another process (CLI / MCP bridge) commits to the shared DB. Each
-  // debounced observation bumps `externalChangeTick`; a single $effect in the
-  // page reacts to that tick (and to the edit-focus state) and calls
-  // `refreshDeck` when it's safe — one reactive source of truth, so
+  // --- External change observation (008-mcp-server.md, 010-web-app.md) ---
+  // On the desktop, the Rust side polls `PRAGMA data_version` (~1s) and emits
+  // `external-db-change` when another process (CLI / MCP bridge) commits to the
+  // shared DB. In the browser, the backend reports the commits of other tabs.
+  // Each debounced observation bumps `externalChangeTick`; a single $effect in
+  // the page reacts to that tick (and to what the user is doing) and calls
+  // `applyExternalChange` when it's safe — one reactive source of truth, so
   // deferring during an edit and resuming after it need no separate flush path.
 
   /** Bumped (debounced) each time an external DB change is observed. Read from a
    * reactive $effect that decides when to actually reload. */
   externalChangeTick = $state(0);
   private readonly externalEvents = new ExternalChangeEvents({
+    watchBackend: (listener) => this.db.watchChanges?.(listener),
     onExternalChange: () => {
       this.externalChangeTick++;
     },
@@ -383,9 +498,9 @@ export class DeckData {
     scheduleReload: () => this.externalEvents.requestExternalChange(),
   });
 
-  /** Subscribe to external DB changes (Tauri only). No-op in the browser (WASM)
-   * backend, which is single-process. */
+  /** Subscribe to changes made by other processes or browser tabs. */
   async watchExternalChanges(): Promise<void> {
+    if (this.databaseError !== null) return;
     await this.externalEvents.start();
   }
 
@@ -405,7 +520,7 @@ export class DeckData {
   async createDeck(): Promise<Deck | null> {
     try {
       const deck = await this.db.createDeck({ name: "New Deck" });
-      this.decks = [deck, ...this.decks];
+      this.addDeck(deck);
       await this.selectDeck(deck);
       return deck;
     } catch (e) {
@@ -417,6 +532,7 @@ export class DeckData {
   async renameDeck(id: string, name: string): Promise<Deck | null> {
     try {
       const updated = await this.db.updateDeck(id, name);
+      this.localEdits++;
       this.decks = this.decks.map((d) => (d.id === id ? updated : d));
       if (this.currentDeck?.id === id) {
         this.currentDeck = updated;
@@ -431,20 +547,10 @@ export class DeckData {
   async deleteDeck(id: string): Promise<boolean> {
     try {
       await this.db.deleteDeck(id);
+      this.localEdits++;
       FocusManager.clearStateFor(id);
       this.decks = this.decks.filter((d) => d.id !== id);
-      if (this.currentDeck?.id === id) {
-        if (this.decks.length > 0) {
-          await this.selectDeck(this.decks[0]);
-        } else {
-          this.currentDeck = null;
-          this.loadedDeckId = null;
-          this.deckLoadError = null;
-          this.columns = [];
-          this.cardsByColumn = {};
-          this.deckTags = [];
-        }
-      }
+      if (this.currentDeck?.id === id) await this.leaveDeletedDeck();
       return true;
     } catch (e) {
       this.error = `Failed to delete deck: ${e}`;
@@ -588,6 +694,7 @@ export class DeckData {
       undefined,
       restore,
     );
+    this.localEdits++;
     this.columns = this.columns.map((c) => (c.id === id ? updated : c));
     return updated;
   }
@@ -647,8 +754,12 @@ export class DeckData {
     const generation = this.history.currentGeneration;
     try {
       const col = await this.db.createColumn({ deck_id: this.currentDeck.id });
-      this.columns = [...this.columns, col];
-      this.cardsByColumn[col.id] = [];
+      this.localEdits++;
+      // An external change may have brought it in already.
+      if (!this.columns.some(({ id }) => id === col.id)) {
+        this.columns = [...this.columns, col];
+        this.cardsByColumn[col.id] = [];
+      }
       if (record) this.recordColumnCreate(col.id, generation);
       this.onBoardEvent?.({ type: "columnCreated", columnId: col.id });
       return col;
@@ -695,10 +806,12 @@ export class DeckData {
         position,
       });
       if (position === undefined) {
-        this.cardsByColumn[columnId] = [
-          ...(this.cardsByColumn[columnId] || []),
-          card,
-        ];
+        this.localEdits++;
+        // An external change may have brought it in already.
+        const cards = this.cardsByColumn[columnId] ?? [];
+        if (!cards.some(({ id }) => id === card.id)) {
+          this.cardsByColumn[columnId] = [...cards, card];
+        }
       } else {
         await this.refreshDeck();
       }
@@ -811,8 +924,19 @@ export class DeckData {
       await this.refreshDeckTags();
       return true;
     } catch (e) {
-      this.error = `Failed to save card: ${e}`;
+      this.error = (await this.isCardDeleted(session.cardId))
+        ? "The card was deleted while you were editing it. Copy your text before you discard the edit."
+        : `Failed to save card: ${e}`;
       return false;
+    }
+  }
+
+  /** Whether the card is in the trash, or gone together with its deck. */
+  private async isCardDeleted(cardId: string): Promise<boolean> {
+    try {
+      return (await this.db.getCard(cardId)).deleted_at !== null;
+    } catch (e) {
+      return errorText(e).includes("Card not found");
     }
   }
 
@@ -835,6 +959,10 @@ export class DeckData {
       await this.editSessions.release(session);
       return true;
     } catch (e) {
+      if (await this.isCardDeleted(session.cardId)) {
+        this.editSessions.abandon(session);
+        return true;
+      }
       this.error = `Failed to release card edit: ${e}`;
       // The session is kept so the UI can retry without abandoning the lock owner.
       return false;
@@ -845,22 +973,30 @@ export class DeckData {
     try {
       await this.editSessions.discard(session);
     } catch (e) {
-      this.error = `Failed to discard empty card: ${e}`;
-      // The session is kept so the UI can retry without abandoning the lock owner.
-      return false;
+      if (!(await this.isCardDeleted(session.cardId))) {
+        this.error = `Failed to discard empty card: ${e}`;
+        // The session is kept so the UI can retry without abandoning the lock owner.
+        return false;
+      }
+      this.editSessions.abandon(session);
     }
     this.newCardGenerations.delete(session.cardId);
     // Drop it locally first: a failed reload keeps the previous snapshot.
-    for (const [columnId, cards] of Object.entries(this.cardsByColumn)) {
-      if (cards.some((c) => c.id === session.cardId)) {
-        this.cardsByColumn[columnId] = cards.filter((c) => c.id !== session.cardId);
+    this.localEdits++;
+    this.removedHere.add(session.cardId);
+    this.changeBoard(() => {
+      for (const [columnId, cards] of Object.entries(this.cardsByColumn)) {
+        if (cards.some((c) => c.id === session.cardId)) {
+          this.cardsByColumn[columnId] = cards.filter((c) => c.id !== session.cardId);
+        }
       }
-    }
+    });
     await this.refreshDeck();
     return true;
   }
 
   private replaceCard(updatedCard: Card) {
+    this.localEdits++;
     for (const columnId of Object.keys(this.cardsByColumn)) {
       const cards = this.cardsByColumn[columnId];
       const index = cards.findIndex((c) => c.id === updatedCard.id);
@@ -894,7 +1030,7 @@ export class DeckData {
     this.history.push(
       {
         undo: () => this.deleteColumnImpl(id),
-        redo: () => this.restoreDeleted("column", id),
+        redo: () => this.bringBack("column", id),
       },
       generation,
     );
@@ -903,7 +1039,7 @@ export class DeckData {
   private recordColumnDelete(id: string, generation: number): void {
     this.history.push(
       {
-        undo: () => this.restoreDeleted("column", id),
+        undo: () => this.bringBack("column", id),
         redo: () => this.deleteColumnImpl(id),
       },
       generation,
@@ -914,7 +1050,7 @@ export class DeckData {
     this.history.push(
       {
         undo: () => this.deleteUnoccupiedCard(id),
-        redo: () => this.restoreDeleted("card", id),
+        redo: () => this.bringBack("card", id),
       },
       generation,
     );
@@ -923,32 +1059,33 @@ export class DeckData {
   private recordCardDelete(id: string, generation: number): void {
     this.history.push(
       {
-        undo: () => this.restoreDeleted("card", id),
+        undo: () => this.bringBack("card", id),
         redo: () => this.deleteUnoccupiedCard(id),
       },
       generation,
     );
   }
 
-  /** Reload after this window deleted `cards`, then report those that are gone. */
-  private async refreshAfterDelete(cards: Card[]): Promise<void> {
-    await this.refreshDeck();
-    const cardIds = cards
-      .filter(({ id, content }) => content.trim() !== "" && this.findCardContent(id) === null)
-      .map(({ id }) => id);
-    if (cardIds.length > 0) this.onBoardEvent?.({ type: "cardsDeleted", cardIds });
+  /** Run an undo / redo effect that puts a card into a column. That may have been
+   * deleted elsewhere, and keeping the step would block the ones before it. */
+  private async intoColumn(effect: () => Promise<void>): Promise<void> {
+    try {
+      await effect();
+    } catch (e) {
+      if (!errorText(e).includes("Column is deleted")) throw e;
+      await this.refreshDeck();
+      throw new StaleUndoError(COLUMN_DELETED_MESSAGE);
+    }
   }
 
-  private findCards(cardId: string): Card[] {
-    return Object.values(this.cardsByColumn)
-      .flat()
-      .filter((card) => card.id === cardId);
+  private async bringBack(type: "card" | "column", id: string): Promise<void> {
+    await this.intoColumn(() => this.restoreDeleted(type, id));
+    this.onRestored?.(type, id);
   }
 
   private async deleteColumnImpl(columnId: string): Promise<void> {
-    const cards = this.cardsByColumn[columnId] ?? [];
-    await this.db.deleteColumn(columnId);
-    await this.refreshAfterDelete(cards);
+    await this.remove(columnId, () => this.db.deleteColumn(columnId));
+    await this.refreshDeck();
   }
 
   async deleteColumn(columnId: string, record = true): Promise<boolean> {
@@ -964,19 +1101,17 @@ export class DeckData {
   }
 
   private async deleteCardImpl(cardId: string): Promise<void> {
-    const cards = this.findCards(cardId);
-    await this.db.deleteCard(cardId);
-    await this.refreshAfterDelete(cards);
+    await this.remove(cardId, () => this.db.deleteCard(cardId));
+    await this.refreshDeck();
   }
 
   /** Undo/redo effect that deletes a card: rejects while it is being edited or
    * streamed, since deleting it would lose the unfinished text. */
   private async deleteUnoccupiedCard(cardId: string): Promise<void> {
-    const cards = this.findCards(cardId);
-    const result = await this.db.deleteCardUnlessLocked(cardId);
+    const result = await this.remove(cardId, () => this.db.deleteCardUnlessLocked(cardId));
+    if (result !== "deleted") this.removedHere.delete(cardId);
     if (result === "locked") throw new Error(CARD_OCCUPIED_MESSAGE);
-    // Already deleted means somebody else did it.
-    await this.refreshAfterDelete(result === "already_deleted" ? [] : cards);
+    await this.refreshDeck();
     if (result === "already_deleted") throw new StaleUndoError(CARD_DELETED_MESSAGE);
   }
 
@@ -1073,12 +1208,12 @@ export class DeckData {
         this.history.push(
           {
             undo: async () => {
-              await this.moveCardToColumnImpl(cardId, fromColumnId);
+              await this.intoColumn(() => this.moveCardToColumnImpl(cardId, fromColumnId));
               if (fromPosition !== -1) {
                 await this.moveCardImpl(cardId, fromPosition);
               }
             },
-            redo: () => this.moveCardToColumnImpl(cardId, columnId),
+            redo: () => this.intoColumn(() => this.moveCardToColumnImpl(cardId, columnId)),
           },
           generation,
         );
@@ -1204,6 +1339,7 @@ export class DeckData {
     } else {
       await this.db.restoreCard(id);
     }
+    this.removedHere.delete(id);
     this.onBoardEvent?.({ type: "restored" });
     // The snapshot commit also refreshes tags and re-applies the tag filter.
     await this.refreshDeck();

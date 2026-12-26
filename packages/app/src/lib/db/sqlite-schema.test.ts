@@ -13,6 +13,7 @@ it("upgrades a database of an older version and keeps its data", async () => {
   migrateSchema(old);
   old.exec(`
     DROP TABLE applied_writes;
+    DROP TABLE change_counter;
     PRAGMA user_version = 1;
     INSERT INTO decks VALUES ('deck', 'Old', 'created_desc', '', '');
   `);

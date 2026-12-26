@@ -1,5 +1,12 @@
 import { getDatabase, isTauri, type DatabaseBackend } from "./db";
 import {
+  applySettingsChanges,
+  isStillWanted,
+  parseSettingsObject,
+  settingAt,
+} from "./db/settings-changes";
+import type { SettingsChange } from "./db/types";
+import {
   findShortcut,
   formatBinding,
   setKeybindingOverrides,
@@ -43,6 +50,18 @@ export interface SettingsState {
 }
 
 export const SETTINGS_DB_KEY = "app";
+
+/** What a change touches: a whole setting, one keybinding override, or one part
+ * of the tutorial progress. */
+type SettingPath =
+  | [keyof SettingsState]
+  | ["keybindingOverrides", string]
+  | ["tutorial", keyof TutorialState];
+
+/** Whether `change` replaces everything at `path`. */
+function covers(change: SettingsChange, path: string[]): boolean {
+  return change.path.every((name, i) => name === path[i]);
+}
 
 export const DEFAULT_SETTINGS: SettingsState = {
   theme: "auto",
@@ -216,6 +235,13 @@ export class SettingsStore {
 
   // Serialize writes so concurrent updates land in order.
   private writeChain: Promise<void> = Promise.resolve();
+  /** Counts the changes made here, to notice one during a `refresh`. */
+  private localChanges = 0;
+  /** The stored settings object, as far as this window knows. */
+  private stored: Record<string, unknown> = {};
+  /** Changes that could not be written. Each goes out with the next write, but
+   * only while the value it was meant to replace is still the stored one. */
+  private unsaved: SettingsChange[] = [];
 
   constructor(getBackend: () => Promise<DatabaseBackend> = getDatabase) {
     this.getBackend = getBackend;
@@ -225,12 +251,39 @@ export class SettingsStore {
     try {
       const backend = await this.getBackend();
       const raw = await backend.getSettings(SETTINGS_DB_KEY);
+      this.stored = parseSettingsObject(raw);
       this.state = deserializeSettings(raw);
     } catch {
       this.state = { ...DEFAULT_SETTINGS };
     } finally {
       this.applyKeybindings();
       this.loaded = true;
+    }
+  }
+
+  /** Take over what was changed outside this window, except for settings changed
+   * only here that could not be written yet. Keeps the current settings if they
+   * cannot be read. */
+  async refresh(): Promise<void> {
+    try {
+      const backend = await this.getBackend();
+      let changes: number;
+      let raw: string | null;
+      do {
+        changes = this.localChanges;
+        await this.writeChain.catch(() => {});
+        raw = await backend.getSettings(SETTINGS_DB_KEY);
+      } while (changes !== this.localChanges);
+      this.stored = parseSettingsObject(raw);
+      this.unsaved = this.unsaved.filter((change) => isStillWanted(this.stored, change));
+      const wanted = structuredClone(this.stored);
+      applySettingsChanges(wanted, this.unsaved);
+      const next = deserializeSettings(JSON.stringify(wanted));
+      if (JSON.stringify(next) === JSON.stringify(this.state)) return;
+      this.state = next;
+      this.applyKeybindings();
+    } catch (err) {
+      console.warn("[settings] refresh failed:", err);
     }
   }
 
@@ -255,9 +308,18 @@ export class SettingsStore {
     return binding && formatBinding(binding);
   }
 
-  /** Persist the current state. Writes are serialized via writeChain. */
-  persist(): Promise<void> {
-    const snapshot = JSON.stringify(this.state);
+  /**
+   * Persist the current state. Writes are serialized via writeChain. Where
+   * several tabs share the database, only what is at `paths` is written, so
+   * that a change to another setting made elsewhere is kept.
+   */
+  persist(paths: SettingPath[] = []): Promise<void> {
+    this.localChanges++;
+    const state = $state.snapshot(this.state) as SettingsState;
+    const changes: SettingsChange[] = paths.map((path) => ({
+      path,
+      value: settingAt({ ...state }, path),
+    }));
     this.writeChain = this.writeChain
       .catch((err) => {
         // Surface the previous failure so it isn't lost when chained writes
@@ -267,15 +329,43 @@ export class SettingsStore {
         console.warn("[settings] persistence failed:", err);
       })
       .then(async () => {
-        const backend = await this.getBackend();
-        await backend.setSettings(SETTINGS_DB_KEY, snapshot);
+        const pending = [
+          ...this.unsaved.filter(({ path }) => !changes.some((change) => covers(change, path))),
+          ...changes,
+        ];
+        try {
+          const backend = await this.getBackend();
+          if (!backend.mergeSettings) {
+            await backend.setSettings(SETTINGS_DB_KEY, JSON.stringify(state));
+            this.stored = { ...state };
+          } else if (pending.length > 0) {
+            await backend.mergeSettings(SETTINGS_DB_KEY, pending);
+          }
+        } catch (err) {
+          this.unsaved = pending.map((change) => ({
+            expected: settingAt(this.stored, change.path),
+            ...change,
+          }));
+          throw err;
+        }
+        this.unsaved = [];
+        applySettingsChanges(this.stored, pending);
       });
     return this.writeChain;
   }
 
   update<K extends keyof SettingsState>(key: K, value: SettingsState[K]) {
     this.state[key] = value;
-    void this.persist();
+    void this.persist([[key]]);
+  }
+
+  /** Only what changed is written, so that a tab still at some step does not take
+   * back that the tutorial was completed in another one. */
+  updateTutorial(changes: Partial<TutorialState>) {
+    this.state.tutorial = { ...this.state.tutorial, ...changes };
+    void this.persist(
+      (Object.keys(changes) as (keyof TutorialState)[]).map((key) => ["tutorial", key]),
+    );
   }
 
   /**
@@ -289,6 +379,17 @@ export class SettingsStore {
     this.update("theme", dark ? "light" : "dark");
   }
 
+  private persistOverrides(signatures: string[]) {
+    // An override still stored under a renamed signature would come back once
+    // the one that replaced it is cleared.
+    const renamed = Object.entries(RENAMED_BINDING_SIGNATURES)
+      .filter(([, to]) => signatures.includes(to))
+      .map(([from]) => from);
+    void this.persist(
+      [...signatures, ...renamed].map((signature) => ["keybindingOverrides", signature]),
+    );
+  }
+
   /**
    * Set (or, with `sequence === null`, disable) the override for a single
    * binding signature. Re-applies the active registry and persists.
@@ -299,7 +400,7 @@ export class SettingsStore {
       [signature]: sequence,
     };
     this.applyKeybindings();
-    void this.persist();
+    this.persistOverrides([signature]);
   }
 
   /**
@@ -318,14 +419,14 @@ export class SettingsStore {
     if (!changed) return;
     this.state.keybindingOverrides = next;
     this.applyKeybindings();
-    void this.persist();
+    this.persistOverrides(signatures);
   }
 
   /** Append a brand-new user-defined binding. */
   addCustomKeybinding(binding: KeyBinding) {
     this.state.customKeybindings = [...this.state.customKeybindings, binding];
     this.applyKeybindings();
-    void this.persist();
+    void this.persist([["customKeybindings"]]);
   }
 
   /** Replace the custom binding at `index` (e.g. after remapping its key). */
@@ -335,7 +436,7 @@ export class SettingsStore {
     next[index] = binding;
     this.state.customKeybindings = next;
     this.applyKeybindings();
-    void this.persist();
+    void this.persist([["customKeybindings"]]);
   }
 
   /** Remove the custom binding at `index`. */
@@ -345,7 +446,7 @@ export class SettingsStore {
       (_, i) => i !== index,
     );
     this.applyKeybindings();
-    void this.persist();
+    void this.persist([["customKeybindings"]]);
   }
 
   /** Drop every customization — both default overrides and added bindings. */
@@ -353,14 +454,18 @@ export class SettingsStore {
     this.state.keybindingOverrides = {};
     this.state.customKeybindings = [];
     this.applyKeybindings();
-    void this.persist();
+    void this.persist([["keybindingOverrides"], ["customKeybindings"]]);
   }
 
   /** Restore every preference. Tutorial progress is not a preference, so it stays. */
   reset() {
     this.state = { ...DEFAULT_SETTINGS, tutorial: this.state.tutorial };
     this.applyKeybindings();
-    void this.persist();
+    void this.persist(
+      (Object.keys(this.state) as (keyof SettingsState)[])
+        .filter((key) => key !== "tutorial")
+        .map((key) => [key]),
+    );
   }
 }
 

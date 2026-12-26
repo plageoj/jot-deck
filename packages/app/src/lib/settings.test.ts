@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SETTINGS,
   FONT_SIZE_MAX,
@@ -8,7 +8,8 @@ import {
   deserializeSettings,
 } from "./settings.svelte";
 import type { DatabaseBackend } from "./db";
-import { DEFAULT_KEYBINDINGS, signatureOf } from "./keybindings";
+import { createInProcessBackend } from "./db/__fixtures__/inProcessBackend";
+import { DEFAULT_KEYBINDINGS, setKeybindingOverrides, signatureOf } from "./keybindings";
 
 /**
  * Minimal in-memory backend stub. Only the settings methods are exercised by
@@ -358,5 +359,173 @@ describe("SettingsStore (DB-backed)", () => {
     expect(store.state.keybindingOverrides).toEqual({});
     expect(store.state.customKeybindings).toEqual([]);
     expect(store.state.theme).toBe("dark"); // unrelated settings untouched
+  });
+});
+
+describe("SettingsStore with a database shared by several tabs", () => {
+  let backend: DatabaseBackend;
+  let mine: SettingsStore;
+  let theirs: SettingsStore;
+  const flush = () => Promise.all([mine.persist(), theirs.persist()]);
+
+  beforeEach(async () => {
+    backend = createInProcessBackend();
+    [mine, theirs] = [new SettingsStore(async () => backend), new SettingsStore(async () => backend)];
+    await Promise.all([mine.load(), theirs.load()]);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    setKeybindingOverrides({}, []);
+  });
+
+  it("keeps changes to different settings made at the same time", async () => {
+    mine.update("theme", "dark");
+    theirs.update("fontSize", 20);
+    mine.setKeybindingOverride("sig-1", "x");
+    theirs.setKeybindingOverride("sig-2", null);
+    await flush();
+    await Promise.all([mine.refresh(), theirs.refresh()]);
+    const expected = {
+      ...DEFAULT_SETTINGS,
+      theme: "dark",
+      fontSize: 20,
+      keybindingOverrides: { "sig-1": "x", "sig-2": null },
+    };
+    expect(mine.state).toEqual(expected);
+    expect(theirs.state).toEqual(expected);
+  });
+
+  it("resets everything, also what was changed elsewhere since", async () => {
+    theirs.update("fontSize", 20);
+    theirs.addCustomKeybinding({ sequence: "z", action: "undo", modes: ["card"], description: "" });
+    await flush();
+    mine.reset();
+    await flush();
+    await theirs.refresh();
+    expect(theirs.state).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it("keeps the tutorial completed, whatever a tab still in it saves", async () => {
+    mine.updateTutorial({ lastStep: 3, version: 1 });
+    await flush();
+    theirs.updateTutorial({ completed: true, prompted: true, lastStep: 0, version: 1 });
+    await flush();
+    mine.updateTutorial({ lastStep: 4, version: 1 });
+    await flush();
+    await theirs.refresh();
+    const tutorial = { completed: true, prompted: true, lastStep: 4, version: 1 };
+    expect(theirs.state.tutorial).toEqual(tutorial);
+    // A reset in a tab that has not heard of it leaves it alone, too.
+    mine.reset();
+    await flush();
+    await theirs.refresh();
+    expect(theirs.state.tutorial).toEqual(tutorial);
+  });
+
+  it("clears an override that is stored under a renamed signature", async () => {
+    await backend.setSettings(
+      SETTINGS_DB_KEY,
+      JSON.stringify({ keybindingOverrides: { "startEdit card a": "x" } }),
+    );
+    await mine.refresh();
+    expect(mine.state.keybindingOverrides).toEqual({ "startEditAtEnd card a": "x" });
+    mine.clearKeybindingOverrides(["startEditAtEnd card a"]);
+    await flush();
+    await theirs.refresh();
+    expect(theirs.state.keybindingOverrides).toEqual({});
+  });
+
+  it("does not undo a change made while it reads", async () => {
+    const read = backend.getSettings.bind(backend);
+    vi.spyOn(backend, "getSettings").mockImplementationOnce(async (key) => {
+      const raw = await read(key);
+      mine.update("theme", "dark");
+      return raw;
+    });
+    await mine.refresh();
+    expect(mine.state.theme).toBe("dark");
+  });
+
+  describe("after a write failed", () => {
+    beforeEach(async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await backend.setSettings(
+        SETTINGS_DB_KEY,
+        JSON.stringify({ theme: "light", keybindingOverrides: { "sig-1": "y", "sig-2": "z" } }),
+      );
+      await Promise.all([mine.refresh(), theirs.refresh()]);
+    });
+
+    const failOnce = async (...changes: (() => void)[]) => {
+      for (const change of changes) {
+        vi.spyOn(backend, "mergeSettings").mockRejectedValueOnce(new Error("offline"));
+        change();
+        await mine.refresh();
+      }
+    };
+
+    it("writes the change with the next one, and shows it until then", async () => {
+      await failOnce(
+        () => mine.update("theme", "dark"),
+        () => mine.update("vimEnabled", true),
+      );
+      expect(mine.state).toMatchObject({ theme: "dark", vimEnabled: true });
+      mine.update("fontSize", 20);
+      await flush();
+      await theirs.refresh();
+      expect(theirs.state).toMatchObject({ theme: "dark", vimEnabled: true, fontSize: 20 });
+    });
+
+    it("keeps what another tab wrote to the same setting since", async () => {
+      await failOnce(() => mine.update("theme", "dark"));
+      theirs.update("theme", "auto");
+      await theirs.persist();
+      // Whether or not this tab heard of it.
+      mine.update("fontSize", 20);
+      await flush();
+      await mine.refresh();
+      expect(mine.state).toMatchObject({ theme: "auto", fontSize: 20 });
+
+      await failOnce(() => mine.update("theme", "dark"));
+      theirs.update("theme", "light");
+      await theirs.persist();
+      await mine.refresh();
+      expect(mine.state.theme).toBe("light");
+      await flush();
+      await theirs.refresh();
+      expect(theirs.state.theme).toBe("light");
+    });
+
+    it("replaces the change by a later one to the same setting", async () => {
+      await failOnce(() => mine.update("theme", "dark"));
+      theirs.update("theme", "auto");
+      await theirs.persist();
+      mine.update("theme", "light");
+      await flush();
+      await theirs.refresh();
+      expect(theirs.state.theme).toBe("light");
+    });
+
+    it("keeps the order of a reset and an override set after it", async () => {
+      await failOnce(
+        () => mine.resetAllKeybindings(),
+        () => mine.setKeybindingOverride("sig-1", "x"),
+      );
+      expect(mine.state.keybindingOverrides).toEqual({ "sig-1": "x" });
+      await flush();
+      await theirs.refresh();
+      expect(theirs.state.keybindingOverrides).toEqual({ "sig-1": "x" });
+    });
+  });
+
+  it("keeps the settings when they cannot be read", async () => {
+    mine.update("theme", "dark");
+    await flush();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(backend, "getSettings").mockRejectedValue(new Error("offline"));
+    await mine.refresh();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(mine.state.theme).toBe("dark");
   });
 });

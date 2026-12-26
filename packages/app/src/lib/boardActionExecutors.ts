@@ -201,20 +201,17 @@ export class BoardActionExecutors {
     const { data, focus, focusedColumn } = this.context();
     if (!focusedColumn || data.columns.length < 2) return;
     const targetIndex = this.wrappedColumnIndex(direction);
-    if (await data.moveColumn(focusedColumn.id, targetIndex)) {
-      focus.focusedColumnIndex = targetIndex;
-      focus.scrollToFocusedColumn();
-    }
+    // Focus follows the column by itself, here and in the other moves.
+    if (await data.moveColumn(focusedColumn.id, targetIndex)) focus.scrollToFocusedColumn();
   }
 
   private async columnCreateCard(): Promise<void> {
-    const { data, focus, focusedColumn, startEdit } = this.context();
+    const { data, focus, focusedColumn, focusedCard, startEdit } = this.context();
     if (!focusedColumn) return;
     const previousMode = focus.focusMode === "card" ? "card" : "column";
-    const previousCardIndex = focus.focusedCardIndex;
     const card = await data.createNewCard(focusedColumn.id);
     if (!card) return;
-    focus.rememberFocusBeforeNewCard(card.id, previousMode, previousCardIndex);
+    focus.rememberFocusBeforeNewCard(card.id, previousMode, focusedCard?.id ?? null);
     const cards = data.cardsByColumn[focusedColumn.id] ?? [];
     focus.focusedCardIndex = cards.findIndex((candidate) => candidate.id === card.id);
     focus.focusMode = "card";
@@ -265,10 +262,6 @@ export class BoardActionExecutors {
   private async columnDelete(): Promise<void> {
     const { data, focus, focusedColumn } = this.context();
     if (focusedColumn && (await data.deleteColumn(focusedColumn.id))) {
-      focus.focusedColumnIndex = Math.min(
-        focus.focusedColumnIndex,
-        Math.max(0, data.columns.length - 1),
-      );
       focus.scrollToFocusedColumn();
     }
   }
@@ -311,23 +304,16 @@ export class BoardActionExecutors {
   private async cardMoveToAdjacentColumn(direction: -1 | 1): Promise<void> {
     const { data, focus, focusedCard } = this.context();
     if (!focusedCard || data.columns.length < 2) return;
-    const targetIndex = this.wrappedColumnIndex(direction);
-    const targetColumn = data.columns[targetIndex];
+    const targetColumn = data.columns[this.wrappedColumnIndex(direction)];
     if (await data.moveCardToColumn(focusedCard.id, targetColumn.id)) {
-      focus.focusedColumnIndex = targetIndex;
-      const newCards = data.cardsByColumn[targetColumn.id] ?? [];
-      focus.focusedCardIndex = newCards.length - 1;
       focus.scrollToFocusedColumn();
     }
   }
 
   private async cardReorder(direction: -1 | 1): Promise<void> {
-    const { focus, data, focusedCard, focusedCards } = this.context();
+    const { data, focusedCard, focusedCards } = this.context();
     if (!focusedCard || focusedCards.length < 2) return;
-    const targetIndex = this.wrappedCardIndex(direction);
-    if (await data.moveCard(focusedCard.id, targetIndex)) {
-      focus.focusedCardIndex = targetIndex;
-    }
+    await data.moveCard(focusedCard.id, this.wrappedCardIndex(direction));
   }
 
   private cardStartEdit(entry: EditEntry): void {
@@ -337,12 +323,11 @@ export class BoardActionExecutors {
   }
 
   private async cardCreate(position: number): Promise<void> {
-    const { data, focus, focusedColumn, startEdit } = this.context();
+    const { data, focus, focusedColumn, focusedCard, startEdit } = this.context();
     if (!focusedColumn) return;
-    const previousCardIndex = focus.focusedCardIndex;
     const card = await data.createNewCard(focusedColumn.id, position);
     if (!card) return;
-    focus.rememberFocusBeforeNewCard(card.id, "card", previousCardIndex);
+    focus.rememberFocusBeforeNewCard(card.id, "card", focusedCard?.id ?? null);
     const updated = data.cardsByColumn[focusedColumn.id] ?? [];
     focus.focusedCardIndex = updated.findIndex((candidate) => candidate.id === card.id);
     if (focus.focusedCardIndex === -1) focus.focusedCardIndex = 0;
@@ -351,33 +336,7 @@ export class BoardActionExecutors {
   }
 
   private async cardDelete(card = this.context().focusedCard): Promise<void> {
-    const { data } = this.context();
-    if (!card) return;
-    // The card lists only change once the delete refreshes the deck, so any
-    // focus move made meanwhile (e.g. during an async cut) indexes the lists as
-    // they are now. Snapshot their ids to tell which card the user is on.
-    const idsBefore = new Map(
-      Object.entries(data.cardsByColumn).map(([columnId, cards]) => [
-        columnId,
-        cards.map((c) => c.id),
-      ]),
-    );
-    if (!(await data.deleteCard(card.id))) return;
-    const { focus, focusedColumn } = this.context();
-    const updated = data.cardsByColumn[focusedColumn?.id ?? ""] ?? [];
-    // Keep focus on that card even though deleting one above it shifted it.
-    const targetId = idsBefore.get(focusedColumn?.id ?? "")?.[focus.focusedCardIndex];
-    const kept =
-      targetId && targetId !== card.id
-        ? updated.findIndex((candidate) => candidate.id === targetId)
-        : -1;
-    focus.focusedCardIndex =
-      kept !== -1
-        ? kept
-        : Math.min(focus.focusedCardIndex, Math.max(0, updated.length - 1));
-    // Only leave card focus: by the end of an async cut the user may already
-    // be in column focus or a palette, which must not be overridden.
-    if (updated.length === 0 && focus.focusMode === "card") focus.focusMode = "column";
+    if (card) await this.context().data.deleteCard(card.id);
   }
 
   private cardCopy(): void {
@@ -417,26 +376,27 @@ export class BoardActionExecutors {
   }
 
   private async insertCardBelow(content: string): Promise<void> {
-    const { data, focus, focusedColumn } = this.context();
+    const { focus, focusedColumn } = this.context();
     if (!focusedColumn) return;
-    const pasted = await data.createCard(focusedColumn.id, content, focus.focusedCardIndex + 1);
+    await this.insertCard(focusedColumn, content, focus.focusedCardIndex + 1);
+  }
+
+  private async insertCard(column: Column, content: string, position: number): Promise<void> {
+    const { data, focus } = this.context();
+    const pasted = await data.createCard(column.id, content, position);
     if (!pasted) return;
     // Focus the pasted card by id: focus may have moved during the write. If
     // the user left the column meanwhile, leave their focus alone.
-    if (data.columns[focus.focusedColumnIndex]?.id !== focusedColumn.id) return;
-    const cards = data.cardsByColumn[focusedColumn.id] ?? [];
+    if (data.columns[focus.focusedColumnIndex]?.id !== column.id) return;
+    const cards = data.cardsByColumn[column.id] ?? [];
     const index = cards.findIndex((card) => card.id === pasted.id);
     if (index !== -1) focus.focusedCardIndex = index;
   }
 
   private async cardPasteAbove(): Promise<void> {
-    const { data, focus, focusedColumn } = this.context();
+    const { focus, focusedColumn } = this.context();
     if (focus.clipboardCard && focusedColumn) {
-      await data.createCard(
-        focusedColumn.id,
-        focus.clipboardCard.content,
-        focus.focusedCardIndex,
-      );
+      await this.insertCard(focusedColumn, focus.clipboardCard.content, focus.focusedCardIndex);
     }
   }
 

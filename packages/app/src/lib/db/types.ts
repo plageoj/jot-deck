@@ -49,6 +49,15 @@ export interface FirstDeck {
   created: boolean;
 }
 
+/** One change to a stored settings object: the value at `path`, a list of
+ * property names, or its removal when `value` is undefined. With `expected`,
+ * even undefined, it is skipped if another value is stored by then. */
+export interface SettingsChange {
+  path: string[];
+  value?: unknown;
+  expected?: unknown;
+}
+
 /** Everything the board shows for one deck. */
 export interface DeckContents {
   columns: Column[];
@@ -154,10 +163,9 @@ export interface DatabaseBackend {
   restoreCard(id: string): Promise<Card>;
   getDeletedCards(deckId: string): Promise<Card[]>;
 
-  /** A deck's columns, their cards and its tags in one round trip. Optional:
-   * backends whose calls are cheap leave it out and callers compose
-   * the per-entity reads instead. */
-  getDeckSnapshot?(deckId: string): Promise<DeckContents>;
+  /** A deck's columns, their cards and its tags as of one moment. Separate reads
+   * could miss a card that another client moves between them. */
+  getDeckSnapshot(deckId: string): Promise<DeckContents>;
 
   // Tag operations
   getTagsByDeck(deckId: string): Promise<Tag[]>;
@@ -167,6 +175,14 @@ export interface DatabaseBackend {
   // Settings operations (key/value JSON store; null when unset)
   getSettings(key: string): Promise<string | null>;
   setSettings(key: string, value: string): Promise<void>;
+  /** Change parts of the JSON object stored under `key` and keep the rest as it
+   * is. Optional: only backends that several clients use at once offer it. */
+  mergeSettings?(key: string, changes: SettingsChange[]): Promise<void>;
+
+  /** Call `listener` when another client changed the data. Returns how to stop.
+   * Changes made since the backend was opened are reported at once. Optional:
+   * the desktop app is told through Tauri events instead. */
+  watchChanges?(listener: () => void): () => void;
 
   // MCP operations
   /** Generate a paste-ready `mcpServers` config snippet. It reaches every

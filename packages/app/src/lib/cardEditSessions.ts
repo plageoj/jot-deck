@@ -43,6 +43,8 @@ export class CardEditSessions {
   private readonly leaseRenewals = new Map<EditSession, Promise<void>>();
   private readonly releasing = new Set<EditSession>();
   private readonly saves = new Map<EditSession, Promise<unknown>>();
+  /** The content each session started from or saved last. */
+  private readonly storedContents = new WeakMap<EditSession, string>();
 
   constructor(private readonly options: CardEditSessionsOptions) {}
 
@@ -54,6 +56,7 @@ export class CardEditSessions {
     const locked = await this.options.getBackend().acquireCardLock(cardId, owner);
     const session = { cardId, owner, expectedUpdatedAt: locked.updated_at };
     this.sessions.set(cardId, session);
+    this.storedContents.set(session, locked.content);
     this.startLeaseRenewal(session);
     this.options.onCardChanged(locked);
     return session;
@@ -83,22 +86,51 @@ export class CardEditSessions {
 
   private async runSave(session: EditSession, content: string, release: boolean): Promise<Card> {
     try {
-      const updated = release
-        ? await this.saveAndRelease(session, content)
-        : await this.options.getBackend().updateCardContentCasOwned(
-            session.cardId,
-            session.owner,
-            content,
-            session.expectedUpdatedAt,
-          );
+      if (release) await this.prepareRelease(session);
+      const updated = await this.write(session, content, release).catch(async (error) => {
+        if (!(await this.catchUpWithMoves(session))) throw error;
+        return this.write(session, content, release);
+      });
       this.options.onCardChanged(updated);
       session.expectedUpdatedAt = updated.updated_at;
+      this.storedContents.set(session, updated.content);
       if (release) this.complete(session);
       return updated;
     } catch (e) {
       if (release) this.abortRelease(session);
       throw e;
     }
+  }
+
+  private write(session: EditSession, content: string, release: boolean): Promise<Card> {
+    const backend = this.options.getBackend();
+    const { cardId, owner, expectedUpdatedAt } = session;
+    return release
+      ? backend.updateCardContentCasAndRelease(cardId, owner, content, expectedUpdatedAt)
+      : backend.updateCardContentCasOwned(cardId, owner, content, expectedUpdatedAt);
+  }
+
+  /** The version of a card also changes when others move it or a card next to
+   * it, which the edit lock allows. Take over the new version if that is all
+   * that happened. Returns whether saving again can succeed. */
+  private async catchUpWithMoves(session: EditSession): Promise<boolean> {
+    try {
+      const card = await this.options
+        .getBackend()
+        .acquireCardLock(session.cardId, session.owner);
+      if (card.updated_at === session.expectedUpdatedAt) return false;
+      if (card.content !== this.storedContents.get(session)) return false;
+      session.expectedUpdatedAt = card.updated_at;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** End the session of a card that no longer exists, so there is nothing left
+   * to unlock. */
+  abandon(session: EditSession): void {
+    if (this.isActive(session)) this.complete(session);
   }
 
   /** Release without saving. A no-op for a session that is no longer active;
@@ -146,16 +178,6 @@ export class CardEditSessions {
     const timer = this.leaseTimers.get(session);
     if (timer !== undefined) clearInterval(timer);
     this.leaseTimers.delete(session);
-  }
-
-  private async saveAndRelease(session: EditSession, content: string): Promise<Card> {
-    await this.prepareRelease(session);
-    return this.options.getBackend().updateCardContentCasAndRelease(
-      session.cardId,
-      session.owner,
-      content,
-      session.expectedUpdatedAt,
-    );
   }
 
   /** Prevent an in-flight renewal from reacquiring a lock after its release. */

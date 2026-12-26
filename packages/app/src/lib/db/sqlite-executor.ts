@@ -1,6 +1,7 @@
 import type { Database } from "@sqlite.org/sqlite-wasm";
 import {
   OPERATIONS,
+  isShownInOtherTabs,
   serializeError,
   type DatabaseOutcome,
   type OperationName,
@@ -34,10 +35,17 @@ function settle<T>(step: () => T): T {
  */
 export class SqliteExecutor {
   private readonly operations: SqliteOperations;
+  private lastRevision: number;
 
   constructor(private readonly db: Database) {
     migrateSchema(db);
     this.operations = new SqliteOperations(db);
+    this.lastRevision = db.selectValue("SELECT revision FROM change_counter") as number;
+  }
+
+  /** Grows by one with every `executeOnce` that changed what tabs show. */
+  get revision(): number {
+    return this.lastRevision;
   }
 
   execute(operation: OperationName, args: unknown[]): unknown {
@@ -64,12 +72,20 @@ export class SqliteExecutor {
 
     try {
       const run = this.prepare(operation, args);
-      return this.db.transaction("IMMEDIATE", () => {
+      const [outcome, revision] = this.db.transaction("IMMEDIATE", () => {
+        const changesBefore = this.db.changes(true);
         const outcome: DatabaseOutcome = { ok: true, value: run() };
-        // In the write's own transaction: either both are stored or neither.
+        const hasChanged = this.db.changes(true) !== changesBefore;
+        // In the write's own transaction: either all are stored or none.
+        const revision =
+          hasChanged && isShownInOtherTabs(operation, args)
+            ? this.countChange()
+            : this.lastRevision;
         this.record(key, outcome);
-        return outcome;
+        return [outcome, revision] as const;
       });
+      this.lastRevision = revision;
+      return outcome;
     } catch (error) {
       const outcome: DatabaseOutcome = { ok: false, error: serializeError(error) };
       // The write was rolled back, so running it again would be safe for the
@@ -86,6 +102,12 @@ export class SqliteExecutor {
       sql: "DELETE FROM applied_writes WHERE client_id NOT IN (SELECT value FROM json_each(?))",
       bind: [JSON.stringify(clientIds)],
     });
+  }
+
+  private countChange(): number {
+    return this.db.selectValue(
+      "UPDATE change_counter SET revision = revision + 1 RETURNING revision",
+    ) as number;
   }
 
   private record(key: WriteKey, outcome: DatabaseOutcome): void {

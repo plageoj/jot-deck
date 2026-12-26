@@ -56,6 +56,7 @@ export function startSession({ db, close }: OpenedDatabase): DatabaseSession {
     return {
       execute: (operation, args) => executor.execute(operation, args),
       executeOnce: (key, operation, args) => executor.executeOnce(key, operation, args),
+      revision: () => executor.revision,
       forgetClientsExcept: (clientIds) => executor.forgetClientsExcept(clientIds),
       close,
     };
@@ -69,6 +70,7 @@ export function startSession({ db, close }: OpenedDatabase): DatabaseSession {
 interface DatabaseServer {
   request(request: DatabaseRequest): void;
   updateTab(tab: TabState): void;
+  resume(): void;
 }
 
 async function canSave(savedBefore: SavedBefore): Promise<boolean> {
@@ -102,6 +104,7 @@ async function startServer(
   return {
     request: (request) => void handle(request).then(post),
     updateTab: () => {},
+    resume: () => {},
   };
 }
 
@@ -122,6 +125,9 @@ export function createWorkerHandler(
       case "tab":
         tab = message;
         server?.then((started) => started.updateTab(message)).catch(() => {});
+        break;
+      case "resume":
+        server?.then((started) => started.resume()).catch(() => {});
         break;
       default:
         server?.then(
