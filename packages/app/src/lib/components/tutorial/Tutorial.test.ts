@@ -124,6 +124,32 @@ describe("TutorialGuide", () => {
     expect(progress()).toBe("3 / 11");
   });
 
+  it("shows the key that works where the focus is", async () => {
+    const { focus } = await open("manual");
+    const columnOnly = DEFAULT_KEYBINDINGS.find(
+      (b) => b.action === "moveRight" && b.modes.length === 1 && b.modes[0] === "column",
+    );
+    const signature = signatureOf(columnOnly!);
+    settingsStore.setKeybindingOverride(signature, "z");
+    await fireEvent.click(button("Next"));
+    const keys = () => [...document.querySelectorAll(".hints kbd")].map((k) => k.textContent);
+    expect(keys()).toContain("z");
+    focus.focusMode = "card";
+    await tick();
+    expect(keys().length).toBeGreaterThan(0);
+    expect(keys()).not.toContain("z");
+  });
+
+  it("gives the focus back to an open editor when it starts", async () => {
+    const editor = document.createElement("div");
+    editor.className = "card-editor";
+    editor.innerHTML = '<div class="cm-content" tabindex="0"></div>';
+    document.body.append(editor);
+    await open("manual", { lastStep: 4, version: TUTORIAL_VERSION });
+    await fireEvent.click(button("Continue"));
+    expect(document.activeElement).toBe(editor.firstElementChild);
+  });
+
   it("goes back with Backspace and the left arrow from the controls", async () => {
     await open("manual", { lastStep: 5, version: TUTORIAL_VERSION });
     await fireEvent.click(button("Continue"));

@@ -91,7 +91,9 @@
   function keyLabel(key: KeyRef): string | null {
     if ("typed" in key) return key.typed;
     if ("sequence" in key) return formatBinding(key);
-    return settingsStore.shortcutLabel(key.action, key.modes);
+    // A user may bind an action to different keys in column and card focus.
+    const modes = key.modes ?? (board.mode === "edit" ? undefined : [board.mode]);
+    return settingsStore.shortcutLabel(key.action, modes);
   }
 
   const hints = $derived(
@@ -110,9 +112,13 @@
     primaryButton?.focus({ preventScroll: true });
   }
 
+  function openEditor(): HTMLElement | null {
+    return document.querySelector<HTMLElement>(".card-editor .cm-content");
+  }
+
   /** Give the keys back to the board, or to the card editor if one is open. */
   function returnToBoard() {
-    const editor = document.querySelector<HTMLElement>(".card-editor .cm-content");
+    const editor = openEditor();
     if (editor) editor.focus();
     else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
@@ -144,7 +150,9 @@
       // The previous exercise left focus on a column, where the delete key
       // would delete the whole column.
       if (session.stepId === "deleteRestore") selectPracticeCard();
-      if (hasFocus) returnToBoard();
+      // An open editor lost its focus to the prompt before the tutorial, and
+      // the board ignores keys while it is open.
+      if (hasFocus || openEditor()) returnToBoard();
     });
   });
 

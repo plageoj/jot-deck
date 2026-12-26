@@ -94,6 +94,23 @@ describe("TutorialSession movement steps", () => {
     expect(session.stepId).toBe("moveColumns");
   });
 
+  it("does not take the focus restored on another deck for a move", async () => {
+    const board = await threeColumnBoard();
+    board.focus.focusMode = "column";
+    const { session, act } = watch(board, "enterCards");
+    session.beginInput();
+    // Chosen here or, when the open deck was deleted elsewhere, by the app.
+    await board.data.selectDeck(makeDeck("deck-2"));
+    flushSync();
+    // The page restores focus only after the columns are there.
+    board.focus.handleFocusCard(0, 0);
+    flushSync();
+    expect(session.stepId).toBe("enterCards");
+    await act("exitToColumn");
+    await act("enterCardFocusFirst");
+    expect(session.stepId).toBe("moveCards");
+  });
+
   it("goes through entering, moving between and leaving cards", async () => {
     const board = await twoColumnBoard();
     board.focus.focusMode = "column";
@@ -218,12 +235,68 @@ describe("TutorialSession practice card", () => {
     expect(session.practiceCardDeleted).toBe(true);
     expect(session.exerciseDone).toBe(false);
 
-    boardState.cardsByColumn.set("col-0", [makeCard("created-card-1", "col-0")]);
-    await board.data.refreshDeck();
-    flushSync();
+    boardState.cardsByColumn.set("col-0", [
+      makeCard("created-card-1", "col-0", { content: "practice" }),
+    ]);
+    await act("undo");
     expect(session.practiceCardDeleted).toBe(false);
     expect(session.exerciseDone).toBe(true);
     expect(session.stepId).toBe("deleteRestore");
+  });
+
+  it("counts deleting the practice card's column, and restoring it from the trash", async () => {
+    const { session } = watch(board, "deleteRestore");
+    session.practiceCardId = "practice";
+    const cards = [makeCard("practice", "col-0", { content: "practice" })];
+    boardState.cardsByColumn.set("col-0", cards);
+    await board.data.refreshDeck();
+    flushSync();
+    const columns = boardState.columns;
+    await board.data.deleteColumn("col-0");
+    flushSync();
+    expect(session.practiceCardDeleted).toBe(true);
+    boardState.columns = columns;
+    await board.data.restoreTrashItem({
+      type: "column",
+      id: "col-0",
+      column: columns[0],
+      deletedAt: "",
+    });
+    flushSync();
+    expect(session.exerciseDone).toBe(true);
+  });
+
+  it("counts a deletion after the step was left and entered again", async () => {
+    const { session, act } = watch(board, "deleteRestore");
+    session.practiceCardId = "c-0-a";
+    session.next();
+    session.back();
+    board.focus.handleFocusCard(0, 0);
+    await act("deleteCard");
+    expect(session.practiceCardDeleted).toBe(true);
+  });
+
+  it("does not count what others delete or restore", async () => {
+    const { session, act } = watch(board, "deleteRestore");
+    session.practiceCardId = "practice";
+    const external = async (...cards: ReturnType<typeof makeCard>[]) => {
+      boardState.cardsByColumn.set("col-0", cards);
+      await board.data.refreshDeck();
+      flushSync();
+    };
+    const practice = makeCard("practice", "col-0", { content: "practice" });
+    await external(practice);
+    await external();
+    expect(session.practiceCardDeleted).toBe(false);
+    await external(practice);
+    expect(session.exerciseDone).toBe(false);
+
+    board.focus.handleFocusCard(0, 0);
+    await act("deleteCard");
+    expect(session.practiceCardDeleted).toBe(true);
+    await external(practice);
+    expect(session.practiceCardDeleted).toBe(false);
+    expect(session.exerciseDone).toBe(false);
   });
 
   it("does not call a dropped empty card a deletion, and adopts the next one", async () => {
