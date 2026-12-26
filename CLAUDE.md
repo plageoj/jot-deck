@@ -108,6 +108,7 @@ Each worktree keeps its own `target/`, so Rust build artifacts do not collide. P
 - **DB backends** (`src/lib/db/`): `tauri-backend.ts` (Tauri `invoke` into the Rust core) and `wasm-backend.ts` (sql.js WASM SQLite, used automatically when not running inside Tauri — browser dev and E2E)
 - **Keybindings** (`src/lib/keybindings.ts`, `keyProcessor.ts`): Vim+Twitter-style keybinding system with focus modes (column/card/edit/command) and user overrides
 - **State & actions**: `deckData.svelte.ts` (deck data), `focusManager.svelte.ts` (focus state), `actionDispatcher.svelte.ts` + `boardActionExecutors.ts` (keybinding actions), `cardEditSessions.ts` (edit sessions), `settings.svelte.ts` (settings persisted in the DB)
+- **Tutorial** (`src/lib/tutorial/`, `src/lib/components/tutorial/`): Lazy-loaded hands-on tutorial that watches the board and never takes its keys
 - **Undo Stack** (`src/lib/undoStack.ts`): Session-scoped undo/redo of board operations
 
 ### Backend (crates/core)
