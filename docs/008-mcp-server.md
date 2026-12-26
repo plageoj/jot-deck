@@ -12,7 +12,9 @@ Deck への読み書きを MCP サーバとして公開し、Claude などの汎
 
 GUI の Deck スイッチャーの「Copy MCP server config」で、`mcpServers` に貼り付ける設定を作る。バイナリと DB のパスは OS とリリースチャンネルで変わるため、ユーザーに推測させず本体が埋める。
 
-制限したいときは、次の環境変数を足す。
+書き込めるカラムを絞りたいときは、同じスイッチャーの「Copy MCP config limited to columns...」で開いている Deck のカラムを選ぶと、`JOT_DECK_WRITE_COLUMNS` 入りの設定になる。`JOT_DECK_DECK_ID` は足さない。書き込みは許可したカラムだけで閉じており、Deck も固定すると、ほかの Deck の読み取りまで止まるため。
+
+そのほかの制限は、次の環境変数を足す。
 
 | 環境変数 | 内容 | 未設定時 |
 |:---|:---|:---|
