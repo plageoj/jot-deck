@@ -14,7 +14,7 @@
   let { mode, onExecute, onClose }: Props = $props();
 
   const items: PaletteItem[] = $derived(
-    COMMANDS.map((cmd) => ({
+    COMMANDS.filter((cmd) => cmd.modes?.includes(mode) ?? true).map((cmd) => ({
       id: cmd.id,
       label: cmd.label,
       shortcut: settingsStore.shortcutLabel(cmd.action, [mode]) ?? cmd.fixedShortcut,

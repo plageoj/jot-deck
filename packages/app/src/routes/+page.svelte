@@ -2,6 +2,7 @@
   import { onMount, onDestroy, tick } from "svelte";
   import {
     AboutDialog,
+    ActivityPalette,
     Deck as DeckComponent,
     ColumnPalette,
     CommandPalette,
@@ -470,6 +471,7 @@
       editSession={editSession === releasingEditSession ? null : editSession}
       {editEntry}
       streamingText={data.streamingText}
+      rewrittenContent={data.rewrittenContent}
       linkHints={focus.focusMode === "card" ? focus.linkHints : null}
       onAddCard={async (columnId) => {
         const card = await data.createNewCard(columnId);
@@ -571,6 +573,19 @@
       await data.restoreTrashItem(item);
     }}
     onClose={() => focus.closePalette()}
+  />
+{:else if focus.activePalette === "activity"}
+  <ActivityPalette
+    cardId={focus.activityCardId}
+    load={(limit) => data.listActivity(focus.activityCardId, limit)}
+    listReporters={() => data.listReporters()}
+    boardLabel={(id) => data.boardLabel(id)}
+    onRestore={(changeIds, confirmed) => data.restoreChanges(changeIds, confirmed)}
+    onClose={() => {
+      focus.closePalette();
+      // Restoring may have removed the focused column or card.
+      focus.clampToCurrentDeck();
+    }}
   />
 {:else if focus.activePalette === "column"}
   <ColumnPalette

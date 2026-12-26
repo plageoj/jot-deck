@@ -3,7 +3,7 @@ import type { FocusMode } from "#lib/keybindings.ts";
 import type { Card } from "#lib/types.ts";
 import type { DeckData } from "./deckData.svelte";
 
-export type PaletteType = "column" | "deck" | "tag" | "trash" | "command" | null;
+export type PaletteType = "column" | "deck" | "tag" | "trash" | "activity" | "command" | null;
 
 export const FOCUS_STATE_PREFIX = "jot-deck:focus:";
 
@@ -32,6 +32,8 @@ export class FocusManager {
   showReporters = $state(false);
   activePalette = $state<PaletteType>(null);
   previousFocusMode = $state<FocusMode>("column");
+  /** Card the activity palette is limited to; `null` for the whole deck. */
+  activityCardId = $state<string | null>(null);
 
   // Per-column card index memory. Reactive so persistence effects fire on
   // mutation (Svelte 5 deep-proxies $state objects).
@@ -168,6 +170,12 @@ export class FocusManager {
     this.previousFocusMode = this.focusMode;
     this.activePalette = type;
     this.focusMode = "command";
+  }
+
+  /** Open the external-change history of one card, or of the deck. */
+  openActivity(cardId: string | null = null) {
+    this.activityCardId = cardId;
+    this.openPalette("activity");
   }
 
   closePalette() {

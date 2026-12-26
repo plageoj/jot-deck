@@ -25,8 +25,9 @@ test.describe("Command Palette & Keybinding Cheatsheet", () => {
     await expect(dialog).toBeVisible();
     await expect(page.locator(".palette-input")).toBeFocused();
 
-    // Verify all commands are listed
-    await expect(page.locator(".palette-item")).toHaveCount(COMMANDS.length);
+    // Verify all commands available in column focus are listed
+    const available = COMMANDS.filter((c) => c.modes?.includes("column") ?? true);
+    await expect(page.locator(".palette-item")).toHaveCount(available.length);
 
     // Close with Escape
     await page.keyboard.press("Escape");

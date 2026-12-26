@@ -6,6 +6,9 @@ import {
   type Tag,
   type TrashItem,
   type ReporterConfig,
+  type ActivityPage,
+  type ChangeValue,
+  type RestoreReport,
 } from "#lib/types.ts";
 import { getDatabase, type DatabaseBackend } from "#lib/db/index.ts";
 import { FocusManager } from "./focusManager.svelte";
@@ -35,6 +38,7 @@ interface DeckSnapshot {
   columns: Column[];
   cardsByColumn: Record<string, Card[]>;
   tags: Tag[];
+  rewrittenCardIds?: string[];
 }
 
 function isBlank(content: string): boolean {
@@ -65,6 +69,10 @@ export class DeckData {
   // SQLite. A card with an entry here renders the streamed text read-only and
   // shows an "AI generating" affordance until `card.stream.end` commits.
   streamingText = $state<Record<string, string>>({});
+  /** Card id → content an external overwrite left on it, as of the last load. A
+   * card is marked while it still shows that text, so an edit clears the mark
+   * without a reload (008-mcp-server.md). */
+  rewrittenContent = $state<Record<string, string>>({});
   // Set when a snapshot of currentDeck is committed. Use this — not
   // currentDeck — to drive logic that depends on the column list being ready.
   loadedDeckId = $state<string | null>(null);
@@ -243,6 +251,7 @@ export class DeckData {
     this.deckLoadError = null;
     this.columns = [];
     this.cardsByColumn = {};
+    this.rewrittenContent = {};
     this.deckTags = [];
     this.history.clear();
     this.newCardGenerations.clear();
@@ -324,6 +333,13 @@ export class DeckData {
     this.columns = snapshot.columns;
     this.cardsByColumn = snapshot.cardsByColumn;
     this.deckTags = snapshot.tags;
+    const rewritten = new Set(snapshot.rewrittenCardIds);
+    this.rewrittenContent = Object.fromEntries(
+      Object.values(snapshot.cardsByColumn)
+        .flat()
+        .filter((card) => rewritten.has(card.id))
+        .map((card) => [card.id, card.content]),
+    );
     this.loadedDeckId = snapshot.deckId;
     this.deckLoadError = null;
     if (this.activeTagFilter) this.filterByTag(this.activeTagFilter);
@@ -508,6 +524,55 @@ export class DeckData {
 
   listRunningReporters(): Promise<string[]> {
     return this.db.listRunningReporters();
+  }
+
+  // ============================================
+  // Activity (008-mcp-server.md)
+  // ============================================
+  // Like the Reporter operations, these reject instead of setting
+  // `this.error`, so the palette can show failures itself.
+
+  /** The newest external writes to the current deck, or to one card. */
+  async listActivity(cardId: string | null, limit: number): Promise<ActivityPage> {
+    if (!this.currentDeck) return { changes: [], labels: {}, has_more: false };
+    return this.db.listActivity(this.currentDeck.id, cardId, limit);
+  }
+
+  /** Restore external writes as one undoable operation. `confirmed` is the
+   * current value the user agreed to replace, for a change edited since. */
+  async restoreChanges(
+    changeIds: string[],
+    confirmed?: ChangeValue,
+  ): Promise<RestoreReport> {
+    const generation = this.history.currentGeneration;
+    const report = await this.db.restoreChanges(changeIds, confirmed);
+    if (report.undo.length > 0) {
+      // Undo and redo are the same operation: applying the steps yields the
+      // ones that revert it.
+      let steps = report.undo;
+      const toggle = async () => {
+        const result = await this.db.applyRestoreSteps(steps);
+        if (result.status === "locked") throw new Error(CARD_OCCUPIED_MESSAGE);
+        await this.refreshDeck();
+        if (result.inverse.length === 0) {
+          throw new StaleUndoError(
+            "The restored items were changed or deleted since. They were kept as they are and this step was removed from the history.",
+          );
+        }
+        steps = result.inverse;
+        if (result.skipped > 0) {
+          this.error = `${result.skipped} of the restored changes were left as they are because the items were changed or deleted since.`;
+        }
+      };
+      this.history.push({ undo: toggle, redo: toggle }, generation);
+      await this.refreshDeck();
+    }
+    return report;
+  }
+
+  /** Text of a card or name of a column on the board. */
+  boardLabel(id: string): string | null {
+    return this.columns.find((c) => c.id === id)?.name ?? this.findCardContent(id);
   }
 
   /** `restore` marks an undo / redo: it writes back values the column had

@@ -41,6 +41,16 @@ describe("card operations", () => {
     actions = createBoardActions(data, focus);
   });
 
+  it("showCardHistory opens the activity of the focused card", async () => {
+    await actions.executeCardAction("showCardHistory");
+    expect(focus.activePalette).toBe("activity");
+    expect(focus.activityCardId).toBe("c-0-b");
+
+    focus.closePalette();
+    focus.openActivity();
+    expect(focus.activityCardId).toBeNull();
+  });
+
   describe("creation", () => {
     it("createCard from column focus creates a card in the focused column and hands it to startEdit", async () => {
       const startEdit = vi.fn();

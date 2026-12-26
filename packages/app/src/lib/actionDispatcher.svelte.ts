@@ -306,6 +306,7 @@ export class ActionDispatcher {
       action === "toggleTheme" ||
       action === "newDeck" ||
       action === "renameDeck" ||
+      action === "showActivity" ||
       action === "undo" ||
       action === "redo"
     ) {

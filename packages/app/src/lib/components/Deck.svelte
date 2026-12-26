@@ -19,6 +19,8 @@
     activeTag?: string | null;
     /** card_id → in-progress streamed text (007). */
     streamingText?: Record<string, string>;
+    /** card_id → content left by an external overwrite (marked on the card). */
+    rewrittenContent?: Record<string, string>;
     /** Numbered link hints shown on one card while picking a link to open. */
     linkHints?: LinkHints | null;
     onAddCard?: (columnId: string) => void;
@@ -64,6 +66,7 @@
     filteredCardIds = null,
     activeTag = null,
     streamingText = {},
+    rewrittenContent = {},
     linkHints = null,
     onAddCard,
     onRenameColumn,
@@ -113,6 +116,7 @@
         {filteredCardIds}
         {activeTag}
         {streamingText}
+        {rewrittenContent}
         {linkHints}
         onAddCard={onAddCard ? () => onAddCard(column.id) : undefined}
         onRenameColumn={onRenameColumn ? () => onRenameColumn(column) : undefined}

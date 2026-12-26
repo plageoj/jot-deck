@@ -28,6 +28,13 @@
     renderItem?: Snippet<[T]>;
     /** Non-navigable content rendered between the input and the list. */
     header?: Snippet;
+    /** Accessible name of the dialog. */
+    label?: string;
+    /** Shown instead of `emptyMessage`. */
+    empty?: Snippet;
+    /** Pane beside the list about the selected item; widens the palette. A click
+     * on a row then only selects it, and PageUp / PageDown scroll the pane. */
+    detail?: Snippet<[T]>;
   }
 
   let {
@@ -38,6 +45,9 @@
     onClose,
     renderItem,
     header,
+    label = "Palette",
+    empty,
+    detail,
   }: Props = $props();
 
   let query = $state("");
@@ -45,12 +55,15 @@
   let inputRef = $state<HTMLInputElement | null>(null);
   let dialogRef = $state<HTMLDialogElement | null>(null);
   let listRef = $state<HTMLUListElement | null>(null);
+  let detailRef = $state<HTMLDivElement | null>(null);
 
   let filteredItems = $derived.by(() => {
     const lower = query.trim().toLowerCase();
     if (!lower) return items;
     return items.filter((item) => item.label.toLowerCase().includes(lower));
   });
+
+  let selectedItem = $derived(filteredItems[selectedIndex]);
 
   onMount(() => {
     dialogRef?.showModal();
@@ -67,8 +80,14 @@
     (el as HTMLElement | null)?.scrollIntoView({ block: "nearest" });
   });
 
+  function scrollDetail(direction: 1 | -1) {
+    if (detailRef) detailRef.scrollTop += direction * detailRef.clientHeight * 0.8;
+  }
+
   function handleKeydown(event: KeyboardEvent) {
     event.stopPropagation();
+    // Enter that confirms an IME composition must not run the selected item.
+    if (event.isComposing || event.keyCode === 229) return;
 
     switch (event.key) {
       case "Escape":
@@ -85,14 +104,22 @@
           selectedIndex = Math.max(selectedIndex - 1, 0);
         }
         break;
-      case "Enter": {
+      case "PageDown":
+      case "PageUp":
+        if (!detail) break;
+        event.preventDefault();
+        scrollDetail(event.key === "PageDown" ? 1 : -1);
+        break;
+      case "Enter":
         // A focused button (e.g. a copy action in the footer) handles its own Enter.
         if (event.target instanceof HTMLButtonElement) return;
+        // With nothing to run, Enter is left to a focused link in `empty`.
+        if (!selectedItem) break;
         event.preventDefault();
-        const item = filteredItems[selectedIndex];
-        if (item) onSelect(item);
+        // Holding the key must not run a second item, or confirm a prompt the
+        // first press brought up.
+        if (!event.repeat) onSelect(selectedItem);
         break;
-      }
     }
   }
 
@@ -106,12 +133,12 @@
 <dialog
   bind:this={dialogRef}
   class="palette-dialog"
-  aria-label="Palette"
+  aria-label={label}
   onclose={onClose}
   onclick={handleBackdropClick}
   onkeydown={handleKeydown}
 >
-  <div class="palette-panel">
+  <div class="palette-panel" class:wide={detail}>
     <input
       bind:this={inputRef}
       bind:value={query}
@@ -125,45 +152,57 @@
       {@render header()}
     {/if}
     {#if filteredItems.length > 0}
-      <ul bind:this={listRef} class="palette-list" role="listbox">
-        {#each filteredItems as item, index (item.id)}
-          {#if item.section && item.section !== filteredItems[index - 1]?.section}
-            <li class="palette-section" aria-hidden="true">{item.section}</li>
-          {/if}
-          <li
-            class="palette-item"
-            class:selected={index === selectedIndex}
-            data-index={index}
-            role="option"
-            aria-selected={index === selectedIndex}
-          >
-            <button
-              type="button"
-              class="palette-item-button"
-              class:danger={item.danger}
-              tabindex="-1"
-              onclick={() => onSelect(item)}
-              onmouseenter={() => (selectedIndex = index)}
+      <div class="palette-body">
+        <ul bind:this={listRef} class="palette-list" role="listbox">
+          {#each filteredItems as item, index (item.id)}
+            {#if item.section && item.section !== filteredItems[index - 1]?.section}
+              <li class="palette-section" aria-hidden="true">{item.section}</li>
+            {/if}
+            <li
+              class="palette-item"
+              class:selected={index === selectedIndex}
+              data-index={index}
+              role="option"
+              aria-selected={index === selectedIndex}
             >
-              {#if renderItem}
-                {@render renderItem(item)}
-              {:else}
-                <span class="palette-label-group">
-                  {#if item.icon}
-                    <Icon name={item.icon} class="palette-icon" />
+              <button
+                type="button"
+                class="palette-item-button"
+                class:danger={item.danger}
+                tabindex="-1"
+                onclick={() => (detail ? (selectedIndex = index) : onSelect(item))}
+                onmouseenter={() => {
+                  // With a pane, crossing other rows on the way to it keeps the selection.
+                  if (!detail) selectedIndex = index;
+                }}
+              >
+                {#if renderItem}
+                  {@render renderItem(item)}
+                {:else}
+                  <span class="palette-label-group">
+                    {#if item.icon}
+                      <Icon name={item.icon} class="palette-icon" />
+                    {/if}
+                    <span class="palette-label" class:current={item.current}
+                      >{item.label}</span
+                    >
+                  </span>
+                  {#if item.shortcut}
+                    <kbd class="palette-shortcut">{item.shortcut}</kbd>
                   {/if}
-                  <span class="palette-label" class:current={item.current}
-                    >{item.label}</span
-                  >
-                </span>
-                {#if item.shortcut}
-                  <kbd class="palette-shortcut">{item.shortcut}</kbd>
                 {/if}
-              {/if}
-            </button>
-          </li>
-        {/each}
-      </ul>
+              </button>
+            </li>
+          {/each}
+        </ul>
+        {#if detail && selectedItem}
+          <div bind:this={detailRef} class="palette-detail">
+            {@render detail(selectedItem)}
+          </div>
+        {/if}
+      </div>
+    {:else if empty}
+      <div class="palette-empty">{@render empty()}</div>
     {:else}
       <div class="palette-empty">{emptyMessage}</div>
     {/if}
@@ -205,6 +244,17 @@
     align-self: flex-start;
   }
 
+  .palette-panel.wide {
+    max-width: min(1100px, calc(100vw - 2rem));
+    max-height: 70vh;
+  }
+
+  .palette-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
   .palette-input {
     padding: 0.75rem 1rem;
     border: none;
@@ -221,8 +271,38 @@
 
   .palette-list {
     list-style: none;
+    flex: 1;
+    min-width: 0;
     overflow-y: auto;
     padding: 0.25rem 0;
+  }
+
+  /* Fixed, so that the palette does not resize with the selected item. */
+  .wide .palette-body {
+    flex: 0 1 55vh;
+  }
+
+  .wide .palette-list {
+    flex: 0 0 45%;
+  }
+
+  .palette-detail {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 0.75rem 1rem;
+    border-left: 1px solid var(--bg-tertiary);
+  }
+
+  @media (max-width: 700px) {
+    .wide .palette-body {
+      flex-direction: column;
+    }
+
+    .wide .palette-detail {
+      border-left: none;
+      border-top: 1px solid var(--bg-tertiary);
+    }
   }
 
   .palette-section {

@@ -123,6 +123,10 @@ export const DEFAULT_KEYBINDINGS: KeyBinding[] = [
   // Common - Trash
   { sequence: "gt", action: "showTrashPalette", modes: ["column", "card"], description: "Open trash" },
 
+  // Common - Activity (external writes). Lowercase for the card, uppercase for the deck, like r / R.
+  { sequence: "t", action: "showCardHistory", modes: ["card"], description: "Card history (external changes)" },
+  { sequence: "T", action: "showActivity", modes: ["column", "card"], description: "Activity (external changes)" },
+
   // Common - Deck
   { sequence: "R", action: "renameDeck", modes: ["column", "card"], description: "Rename deck" },
   { sequence: "Ctrl+n", action: "newDeck", modes: ["column", "card"], description: "New deck" },

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type IconName = "pencil" | "trash" | "plus" | "copy";
+  export type IconName = "pencil" | "trash" | "plus" | "copy" | "history";
 </script>
 
 <script lang="ts">
@@ -31,6 +31,8 @@
     <path d="M8 3v10M3 8h10" />
   {:else if name === "copy"}
     <path d="M6 6h7.5v7.5H6zM3.5 10h-1V2.5H10v1" />
+  {:else if name === "history"}
+    <path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1L2.5 5.5M2.5 2.5v3h3M8 5v3.2l2 1.3" />
   {/if}
 </svg>
 

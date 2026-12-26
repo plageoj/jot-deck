@@ -97,3 +97,19 @@ describe("Card link hints", () => {
     expect(hints).toEqual(["1Docshttps://b.example", "2https://a.example"]);
   });
 });
+
+describe("Card external rewrite mark", () => {
+  const mark = (props: { editing?: boolean; streamingText?: string }) =>
+    render(Card, {
+      props: { card: makeCard("card-1", "col-1"), rewritten: true, ...props },
+    }).container.querySelector(".card-rewritten");
+
+  it("names the key that opens the history", () => {
+    expect(mark({})?.getAttribute("title")).toBe("Rewritten by an external tool (t: history)");
+  });
+
+  it("gives way to the editor and to a stream", () => {
+    expect(mark({ editing: true })).toBeNull();
+    expect(mark({ streamingText: "…" })).toBeNull();
+  });
+});
