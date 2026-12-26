@@ -41,10 +41,10 @@ describe("McpColumnsDialog", () => {
 
   function renderDialog(result: string | null = "{}") {
     const getMcpConfig = vi.fn(async (_ids: string[]) => result);
-    const { rerender } = render(McpColumnsDialog, {
+    const { rerender, unmount } = render(McpColumnsDialog, {
       props: { columns: COLUMNS, getMcpConfig, onClose: vi.fn() },
     });
-    return { getMcpConfig, rerender };
+    return { getMcpConfig, rerender, unmount };
   }
 
   it("focuses the first column and says that creating columns is disabled", () => {
@@ -100,6 +100,20 @@ describe("McpColumnsDialog", () => {
     expect(getMcpConfig).toHaveBeenCalledTimes(1);
     finish("{}");
     expect((await screen.findByRole("alert")).textContent).toContain("selection changed");
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("copies nothing when closed while the config is generated", async () => {
+    const { getMcpConfig, unmount } = renderDialog();
+    let finish = (_snippet: string) => {};
+    const generated = new Promise<string>((resolve) => (finish = resolve));
+    getMcpConfig.mockReturnValueOnce(generated);
+    await fireEvent.click(checkbox("Inbox"));
+    await fireEvent.click(copyButton());
+    unmount();
+    finish("{}");
+    await generated;
+    await Promise.resolve();
     expect(writeText).not.toHaveBeenCalled();
   });
 

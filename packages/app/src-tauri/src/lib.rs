@@ -476,7 +476,8 @@ fn mcp_config_env(
     if let Some(columns) = write_columns {
         let ids: Vec<&str> = columns
             .iter()
-            .map(|id| id.trim())
+            .flat_map(|id| id.split(','))
+            .map(str::trim)
             .filter(|id| !id.is_empty())
             .collect();
         if ids.is_empty() {
@@ -705,6 +706,7 @@ mod tests {
     fn mcp_config_env_rejects_an_empty_column_limit() {
         assert!(mcp_config_env("a.db", Some(&[])).is_err());
         assert!(mcp_config_env("a.db", Some(&[" ".to_string()])).is_err());
+        assert!(mcp_config_env("a.db", Some(&[" , ".to_string()])).is_err());
     }
 
     #[test]

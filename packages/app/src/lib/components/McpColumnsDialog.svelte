@@ -17,6 +17,7 @@
   let copied = $state(false);
   let error = $state<string | null>(null);
   let copying = false;
+  let closed = false;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Private columns are closed to every connection, so they can't be picked;
@@ -31,7 +32,10 @@
     (first ?? dialogRef?.querySelector<HTMLElement>(".btn-cancel"))?.focus();
   });
 
-  onDestroy(() => clearTimeout(resetTimer));
+  onDestroy(() => {
+    closed = true;
+    clearTimeout(resetTimer);
+  });
 
   function setPicked(id: string, on: boolean) {
     picked = on ? [...picked, id] : picked.filter((p) => p !== id);
@@ -59,6 +63,7 @@
       error = "Couldn't generate the config. Nothing was copied.";
       return;
     }
+    if (closed) return;
     if (isStale()) {
       error = "The selection changed. Nothing was copied.";
       return;
