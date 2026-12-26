@@ -290,11 +290,11 @@
   const externalChanges = new ExternalChangeApplier({
     isFree: isBoardFree,
     apply: async (mayApply) => {
-      const [isLoaded] = await Promise.all([
+      const areLoaded = await Promise.all([
         data.applyExternalChange(mayApply),
         settingsStore.refresh(),
       ]);
-      return isLoaded;
+      return areLoaded.every(Boolean);
     },
   });
   $effect(() => {

@@ -262,9 +262,9 @@ export class SettingsStore {
   }
 
   /** Take over what was changed outside this window, except for settings changed
-   * only here that could not be written yet. Keeps the current settings if they
-   * cannot be read. */
-  async refresh(): Promise<void> {
+   * only here that could not be written yet. False, with the current settings
+   * kept, if they cannot be read. */
+  async refresh(): Promise<boolean> {
     try {
       const backend = await this.getBackend();
       let changes: number;
@@ -279,11 +279,13 @@ export class SettingsStore {
       const wanted = structuredClone(this.stored);
       applySettingsChanges(wanted, this.unsaved);
       const next = deserializeSettings(JSON.stringify(wanted));
-      if (JSON.stringify(next) === JSON.stringify(this.state)) return;
+      if (JSON.stringify(next) === JSON.stringify(this.state)) return true;
       this.state = next;
       this.applyKeybindings();
+      return true;
     } catch (err) {
       console.warn("[settings] refresh failed:", err);
+      return false;
     }
   }
 

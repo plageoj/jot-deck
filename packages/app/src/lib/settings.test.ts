@@ -447,6 +447,17 @@ describe("SettingsStore with a database shared by several tabs", () => {
     expect(mine.state.theme).toBe("dark");
   });
 
+  it("keeps the current settings when they cannot be read, and tells so", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    theirs.update("theme", "dark");
+    await flush();
+    vi.spyOn(backend, "getSettings").mockRejectedValueOnce(new Error("offline"));
+    expect(await mine.refresh()).toBe(false);
+    expect(mine.state).toEqual(DEFAULT_SETTINGS);
+    expect(await mine.refresh()).toBe(true);
+    expect(mine.state.theme).toBe("dark");
+  });
+
   describe("after a write failed", () => {
     beforeEach(async () => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
