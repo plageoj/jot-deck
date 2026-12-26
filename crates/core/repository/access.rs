@@ -125,7 +125,7 @@ impl Capabilities {
 
 /// 書き込み操作の種別（どの capability で許可するか）。
 #[derive(Debug, Clone, Copy)]
-pub enum Verb {
+enum Verb {
     Append,
     Edit,
     Delete,
@@ -219,7 +219,7 @@ impl AccessPolicy {
 
     /// すべての書き込みの前置き: capability を確認してからレート制限に 1 回数える。
     /// 2 つの関門とその順序を全操作で揃えるため、ここに一本化する。
-    pub fn begin_write(&self, verb: Verb) -> AccessResult<()> {
+    fn begin_write(&self, verb: Verb) -> AccessResult<()> {
         if !self.capabilities.allows(verb) {
             return Err(AccessError::Denied(format!(
                 "The '{}' capability is disabled for this {}.",
@@ -501,14 +501,54 @@ fn card_effect(card: &crate::models::Card) -> Effect {
     }
 }
 
+/// One committed write operation, tied to the capability that gates it.
+///
+/// The operation functions are private and [`WriteOp::run`] is the only way to
+/// call them from a transport, so an operation cannot exist without a
+/// capability or be reached without its check.
+pub struct WriteOp {
+    /// MCP tool name.
+    pub name: &'static str,
+    verb: Verb,
+    op: fn(&Connection, &AccessPolicy, &Author, &Value) -> AccessResult<Written>,
+}
+
+// Write operation → capability. The MCP bridge derives its advertised tools from
+// these entries and the Reporter host routes its methods to them.
+pub const APPEND_CARD: WriteOp = WriteOp { name: "append_card", verb: Verb::Append, op: append_card };
+pub const PATCH_CARD: WriteOp = WriteOp { name: "patch_card", verb: Verb::Edit, op: patch_card };
+pub const MOVE_CARD: WriteOp = WriteOp { name: "move_card", verb: Verb::Edit, op: move_card };
+pub const DELETE_CARD: WriteOp = WriteOp { name: "delete_card", verb: Verb::Delete, op: delete_card };
+pub const ENSURE_COLUMN: WriteOp = WriteOp { name: "ensure_column", verb: Verb::Structure, op: ensure_column };
+pub const UPDATE_COLUMN: WriteOp = WriteOp { name: "update_column", verb: Verb::Structure, op: update_column };
+pub const MOVE_COLUMN: WriteOp = WriteOp { name: "move_column", verb: Verb::Structure, op: move_column };
+
+impl WriteOp {
+    /// Whether the connection has this operation's capability.
+    pub fn is_allowed(&self, policy: &AccessPolicy) -> bool {
+        policy.capabilities.allows(self.verb)
+    }
+
+    /// Check the capability and rate limit, then run the operation.
+    pub fn run(
+        &self,
+        conn: &Connection,
+        policy: &AccessPolicy,
+        author: &Author,
+        args: &Value,
+    ) -> AccessResult<Written> {
+        policy.begin_write(self.verb)?;
+        (self.op)(conn, policy, author, args)
+    }
+}
+
 /// カラム末尾にカードを追加する（`append`）。
-pub fn append_card(
+fn append_card(
     conn: &Connection,
     policy: &AccessPolicy,
     author: &Author,
     args: &Value,
 ) -> AccessResult<Written> {
-    policy.begin_write(Verb::Append)?;
     let a: AppendArgs = parse_args(args)?;
     let deck_id = policy.deck_of_column(conn, &a.column_id)?;
     let card = write::append_card(
@@ -533,13 +573,12 @@ pub fn append_card(
 }
 
 /// カード本文を楽観ロック付きで書き換える（`edit`）。
-pub fn patch_card(
+fn patch_card(
     conn: &Connection,
     policy: &AccessPolicy,
     author: &Author,
     args: &Value,
 ) -> AccessResult<Written> {
-    policy.begin_write(Verb::Edit)?;
     let a: PatchArgs = parse_args(args)?;
     let expected_updated_at = chrono::DateTime::parse_from_rfc3339(&a.expected_updated_at)
         .map(|dt| dt.with_timezone(&Utc))
@@ -567,13 +606,12 @@ pub fn patch_card(
 }
 
 /// カードを並べ替える・別カラムへ移す（`edit`）。移動先はカードと同じ Deck に限る。
-pub fn move_card(
+fn move_card(
     conn: &Connection,
     policy: &AccessPolicy,
     author: &Author,
     args: &Value,
 ) -> AccessResult<Written> {
-    policy.begin_write(Verb::Edit)?;
     let a: MoveCardArgs = parse_args(args)?;
     let deck_id = policy.deck_of_card(conn, &a.card_id)?;
     let card = write::move_card(
@@ -598,13 +636,12 @@ pub fn move_card(
 }
 
 /// カードを論理削除する（`delete`）。
-pub fn delete_card(
+fn delete_card(
     conn: &Connection,
     policy: &AccessPolicy,
     author: &Author,
     args: &Value,
 ) -> AccessResult<Written> {
-    policy.begin_write(Verb::Delete)?;
     let a: CardArgs = parse_args(args)?;
     let deck_id = policy.deck_of_card(conn, &a.card_id)?;
     let card = write::delete_card(conn, &deck_id, &a.card_id, &policy.write_scope, author)?;
@@ -673,13 +710,12 @@ pub fn end_card_stream(
 
 /// 名前キーでカラムを get-or-create する（`structure`）。作成可否（allowlist 明示時は
 /// 作成不可）は `write::ensure_column` が書き込みスコープから決める。
-pub fn ensure_column(
+fn ensure_column(
     conn: &Connection,
     policy: &AccessPolicy,
     author: &Author,
     args: &Value,
 ) -> AccessResult<Written> {
-    policy.begin_write(Verb::Structure)?;
     let a: EnsureColumnArgs = parse_args(args)?;
     let deck_id = policy.resolve_deck(conn, a.deck_id.as_deref())?;
     let result = write::ensure_column(
@@ -707,13 +743,12 @@ pub fn ensure_column(
 }
 
 /// カラムの name / description / private を指定分だけ更新する（`structure`）。
-pub fn update_column(
+fn update_column(
     conn: &Connection,
     policy: &AccessPolicy,
     author: &Author,
     args: &Value,
 ) -> AccessResult<Written> {
-    policy.begin_write(Verb::Structure)?;
     let a: UpdateColumnArgs = parse_args(args)?;
     let deck_id = policy.deck_of_column(conn, &a.column_id)?;
     let column = write::update_column(
@@ -741,13 +776,12 @@ pub fn update_column(
 }
 
 /// カラムをアンカー指定で並べ替える（`structure`）。
-pub fn move_column(
+fn move_column(
     conn: &Connection,
     policy: &AccessPolicy,
     author: &Author,
     args: &Value,
 ) -> AccessResult<Written> {
-    policy.begin_write(Verb::Structure)?;
     let a: MoveColumnArgs = parse_args(args)?;
     let deck_id = policy.deck_of_column(conn, &a.column_id)?;
     let column = write::move_column(
@@ -862,6 +896,30 @@ mod tests {
         assert!(p.begin_write(Verb::Edit).is_ok());
         let limited = p.begin_write(Verb::Edit).unwrap_err();
         assert!(matches!(limited, AccessError::Denied(ref m) if m.contains("max 1 writes/min for this Reporter")));
+    }
+
+    #[test]
+    fn write_ops_are_gated_by_their_capability() {
+        let f = fixture();
+        for (capability, ops) in [
+            ("append", vec![APPEND_CARD]),
+            ("edit", vec![PATCH_CARD, MOVE_CARD]),
+            ("delete", vec![DELETE_CARD]),
+            ("structure", vec![ENSURE_COLUMN, UPDATE_COLUMN, MOVE_COLUMN]),
+        ] {
+            let (denied, _) = Capabilities::from_deny([capability]);
+            let p = AccessPolicy::new(DeckScope::AnyDeck, denied, 1, WriteScope::unrestricted(), "connection");
+            for op in ops {
+                assert!(!op.is_allowed(&p), "{}", op.name);
+                assert!(op.is_allowed(&policy(DeckScope::AnyDeck)), "{}", op.name);
+                let err = op.run(&f.conn, &p, &author(), &json!({})).unwrap_err();
+                assert!(
+                    matches!(err, AccessError::Denied(ref m) if m.contains(&format!("'{capability}'"))),
+                    "{}: {err}",
+                    op.name
+                );
+            }
+        }
     }
 
     #[test]

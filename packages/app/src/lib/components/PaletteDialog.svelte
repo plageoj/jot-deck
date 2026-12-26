@@ -86,6 +86,8 @@
         }
         break;
       case "Enter": {
+        // A focused button (e.g. a copy action in the footer) handles its own Enter.
+        if (event.target instanceof HTMLButtonElement) return;
         event.preventDefault();
         const item = filteredItems[selectedIndex];
         if (item) onSelect(item);

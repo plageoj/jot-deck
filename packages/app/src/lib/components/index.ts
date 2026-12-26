@@ -12,6 +12,7 @@ export { default as Icon } from "./Icon.svelte";
 export { default as KeybindingCheatsheet } from "./KeybindingCheatsheet.svelte";
 export { default as KeybindingsDialog } from "./KeybindingsDialog.svelte";
 export { default as MarkdownContent } from "./MarkdownContent.svelte";
+export { default as McpColumnsDialog } from "./McpColumnsDialog.svelte";
 export { default as PaletteDialog } from "./PaletteDialog.svelte";
 export { default as RenameDialog } from "./RenameDialog.svelte";
 export { default as ReportersDialog } from "./ReportersDialog.svelte";

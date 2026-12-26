@@ -78,7 +78,8 @@ via its `mcpServers` config. In production the bridge ships as a Tauri sidecar
 install side by side on Linux; the Preview main binary is `jot-deck-preview`); the GUI Deck switcher generates a paste-ready config snippet ("Copy MCP
 server config") that sets `JOT_DECK_DB_PATH` to the DB the GUI itself opened (so the Preview
 channel's `com.jot-deck.app.preview` DB is reached too) under a per-channel server name
-(`jot-deck` / `jot-deck-preview`), and can also copy just the deck id ("Deck id").
+(`jot-deck` / `jot-deck-preview`), can limit writes to picked columns (`JOT_DECK_WRITE_COLUMNS`),
+and can also copy just the deck id ("Deck id").
 
 The sidecar is staged by `scripts/build-mcp-sidecar.mjs` (run via `pnpm --filter app
 build:mcp-sidecar`, and automatically from `beforeBuildCommand`). **Run it once before

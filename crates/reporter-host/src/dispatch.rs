@@ -9,8 +9,7 @@
 //! so a Reporter method and its MCP tool answer identically. This layer only
 //! routes and turns a write's effect into a frontend change signal.
 
-use jot_deck_core::access::{self, AccessError, AccessPolicy, Effect, Written};
-use jot_deck_core::history::Author;
+use jot_deck_core::access::{self, AccessError, Effect, WriteOp, Written};
 use jot_deck_core::{query, Connection};
 use serde_json::{json, Value};
 
@@ -87,22 +86,20 @@ pub fn dispatch(
 ) -> Result<DispatchOutcome, RpcError> {
     let policy = scope.policy();
     let author = scope.author();
-    let write = |op: fn(&Connection, &AccessPolicy, &Author, &Value) -> Result<Written, AccessError>| {
-        DispatchOutcome::wrote(op(conn, policy, &author, params))
-    };
+    let write = |op: WriteOp| DispatchOutcome::wrote(op.run(conn, policy, &author, params));
     match method {
         // Handshake / liveness — no DB access, no write.
         "initialize" => DispatchOutcome::read(Ok(initialize(scope))),
         "ping" => DispatchOutcome::read(Ok(json!({}))),
 
         // ---- committed writes ----
-        "card.append" => write(access::append_card),
-        "card.patch" | "card.commit" => write(access::patch_card),
-        "card.move" => write(access::move_card),
-        "card.delete" => write(access::delete_card),
-        "column.ensure" => write(access::ensure_column),
-        "column.update" => write(access::update_column),
-        "column.move" => write(access::move_column),
+        "card.append" => write(access::APPEND_CARD),
+        "card.patch" | "card.commit" => write(access::PATCH_CARD),
+        "card.move" => write(access::MOVE_CARD),
+        "card.delete" => write(access::DELETE_CARD),
+        "column.ensure" => write(access::ENSURE_COLUMN),
+        "column.update" => write(access::UPDATE_COLUMN),
+        "column.move" => write(access::MOVE_COLUMN),
 
         // ---- stream lifecycle (007). delta is ephemeral and handled by
         // peek_ephemeral before it reaches dispatch, so only begin/end land here.
