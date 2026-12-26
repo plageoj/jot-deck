@@ -81,6 +81,28 @@ describe("FocusManager persistence", () => {
     expect(focus.focusedCardIndex).toBe(1);
   });
 
+  it("keeps a palette opened while the deck loads, and returns to the restored mode", async () => {
+    boardState.decks = [makeDeck("deck-1")];
+    boardState.columns = [makeColumn("col-x", "deck-1")];
+    boardState.cardsByColumn = new Map([["col-x", [makeCard("c1", "col-x")]]]);
+    localStorage.setItem(
+      focusKey("deck-1"),
+      JSON.stringify({ focusedColumnIndex: 0, lastFocusedCardByColumn: {}, focusMode: "card" }),
+    );
+
+    const data = new DeckData();
+    await data.init();
+    const focus = new FocusManager(data);
+    focus.openPalette("command");
+    focus.setCurrentDeck("deck-1");
+    expect(focus.focusMode).toBe("command");
+    focus.clampToLoadedDeck();
+    expect(focus.focusMode).toBe("command");
+    expect(focus.activePalette).toBe("command");
+    focus.closePalette();
+    expect(focus.focusMode).toBe("card");
+  });
+
   it("clampToLoadedDeck falls back to column mode when restored card column is empty", async () => {
     boardState.decks = [makeDeck("deck-1")];
     boardState.columns = [makeColumn("col-empty", "deck-1")];
@@ -326,6 +348,7 @@ describe("FocusManager persistence", () => {
     // An open palette stands for the mode it returns to.
     focus.openPalette("deck");
     focus.persistCurrent();
+    focus.closePalette();
 
     void data.selectDeck(data.decks[1]);
     focus.setCurrentDeck("deck-2");
