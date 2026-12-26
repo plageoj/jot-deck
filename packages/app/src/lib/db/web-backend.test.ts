@@ -1,30 +1,18 @@
 import { describe, it, expect, vi } from "vitest";
-import { WasmBackend } from "./wasm-backend";
-
-// jsdom cannot fetch the Vite asset path, so hand sql.js the same bundled
-// binary inline (Node's fetch supports data: URLs).
-vi.mock("sql.js/dist/sql-wasm-browser.wasm?url", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { createRequire } = await import("node:module");
-  const require = createRequire(import.meta.url);
-  const binary = readFileSync(
-    require.resolve("sql.js/dist/sql-wasm-browser.wasm"),
-  );
-  return {
-    default: `data:application/wasm;base64,${binary.toString("base64")}`,
-  };
-});
+import type { ReporterConfig } from "../types";
+import { createInProcessBackend } from "./__fixtures__/inProcessBackend";
 
 // The browser backend cannot spawn child processes, so the Reporter surface is
 // deliberately inert there (007-reporter-protocol.md): reads answer empty so the
 // UI renders an empty list rather than an error, writes reject with a reason.
-describe("WasmBackend reporter surface", () => {
-  const backend = new WasmBackend();
+describe("Web backend reporter surface", () => {
+  const backend = createInProcessBackend();
+  const config = {} as ReporterConfig;
 
   it("has an empty activity and nothing to restore", async () => {
-    expect(await backend.listActivity()).toEqual({ changes: [], labels: {}, has_more: false });
-    await expect(backend.restoreChanges()).rejects.toThrow("desktop app");
-    await expect(backend.applyRestoreSteps()).rejects.toThrow("desktop app");
+    expect(await backend.listActivity("deck", null, 10)).toEqual({ changes: [], labels: {}, has_more: false });
+    await expect(backend.restoreChanges(["change"])).rejects.toThrow("desktop app");
+    await expect(backend.applyRestoreSteps([])).rejects.toThrow("desktop app");
   });
 
   it("reports no registered or running reporters", async () => {
@@ -33,11 +21,11 @@ describe("WasmBackend reporter surface", () => {
   });
 
   it.each([
-    ["addReporter", () => backend.addReporter()],
-    ["updateReporter", () => backend.updateReporter()],
-    ["removeReporter", () => backend.removeReporter()],
-    ["startReporter", () => backend.startReporter()],
-    ["stopReporter", () => backend.stopReporter()],
+    ["addReporter", () => backend.addReporter(config)],
+    ["updateReporter", () => backend.updateReporter(config)],
+    ["removeReporter", () => backend.removeReporter("reporter")],
+    ["startReporter", () => backend.startReporter("reporter")],
+    ["stopReporter", () => backend.stopReporter("reporter")],
   ])("%s rejects as desktop-only", async (_name, call) => {
     await expect(call()).rejects.toThrow(
       "Reporters are only available in the desktop app.",
@@ -45,9 +33,9 @@ describe("WasmBackend reporter surface", () => {
   });
 });
 
-describe("WasmBackend GUI card edit surface", () => {
+describe("Web backend GUI card edit surface", () => {
   it("locks, lease-aware CAS-updates, and atomically releases a card", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({
       deck_id: deck.id,
@@ -86,7 +74,7 @@ describe("WasmBackend GUI card edit surface", () => {
   });
 
   it("rejects an unowned CAS update while the card is locked, naming the lock over a stale version", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const card = await backend.createCard({ column_id: column.id, content: "before" });
@@ -109,7 +97,7 @@ describe("WasmBackend GUI card edit surface", () => {
   });
 
   it("allows an unowned CAS update once the lease has expired", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const card = await backend.createCard({ column_id: column.id, content: "before" });
@@ -126,7 +114,7 @@ describe("WasmBackend GUI card edit surface", () => {
   });
 
   it("rejects an unowned CAS update of a soft-deleted card", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const card = await backend.createCard({ column_id: column.id, content: "before" });
@@ -140,7 +128,7 @@ describe("WasmBackend GUI card edit surface", () => {
   });
 
   it("replaces content after a move and score change, but not after another edit", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const card = await backend.createCard({ column_id: column.id, content: "after #new" });
@@ -161,7 +149,7 @@ describe("WasmBackend GUI card edit surface", () => {
   });
 
   it("refuses a conditional replace and delete until the live lock is released", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const card = await backend.createCard({ column_id: column.id, content: "before" });
@@ -178,25 +166,24 @@ describe("WasmBackend GUI card edit surface", () => {
     expect(await backend.deleteCardUnlessLocked(card.id)).toBe("already_deleted");
   });
 
-  it("does not delete a card locked while the conditional delete is in flight", async () => {
-    const backend = new WasmBackend();
+  it("does not delete a card whose lock was requested just before the delete", async () => {
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const card = await backend.createCard({ column_id: column.id, content: "before" });
 
-    const read = backend.getCard.bind(backend);
-    vi.spyOn(backend, "getCard").mockImplementationOnce(async (id) => {
-      const unlocked = await read(id);
-      await backend.acquireCardLock(id, "owner");
-      return unlocked;
-    });
+    // Neither call waits for the other: requests run whole, in arrival order.
+    const [, deletion] = await Promise.all([
+      backend.acquireCardLock(card.id, "owner"),
+      backend.deleteCardUnlessLocked(card.id),
+    ]);
 
-    expect(await backend.deleteCardUnlessLocked(card.id)).toBe("locked");
+    expect(deletion).toBe("locked");
     expect((await backend.getCard(card.id)).deleted_at).toBeNull();
   });
 
   it("does not let a non-owner save or release another editor's lease", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const card = await backend.createCard({ column_id: column.id, content: "before" });
@@ -213,7 +200,7 @@ describe("WasmBackend GUI card edit surface", () => {
   });
 
   it("discards an owned blank card and compacts positions", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const empty = await backend.createCard({ column_id: column.id, content: " " });
@@ -228,7 +215,7 @@ describe("WasmBackend GUI card edit surface", () => {
   });
 
   it("refuses to discard a card with content, another owner, or an expired lease", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({ deck_id: deck.id, name: "Inbox" });
     const filled = await backend.createCard({ column_id: column.id, content: "keep" });
@@ -257,7 +244,7 @@ describe("WasmBackend GUI card edit surface", () => {
   });
 
   it("rejects a stale owned CAS update without changing the card", async () => {
-    const backend = new WasmBackend();
+    const backend = createInProcessBackend();
     const deck = await backend.createDeck({ name: "Test deck" });
     const column = await backend.createColumn({
       deck_id: deck.id,

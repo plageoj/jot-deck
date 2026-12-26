@@ -137,7 +137,7 @@ export interface DatabaseBackend {
   getDeletedCards(deckId: string): Promise<Card[]>;
 
   /** A deck's columns, their cards and its tags in one round trip. Optional:
-   * backends without per-call IPC overhead leave it out and callers compose
+   * backends whose calls are cheap leave it out and callers compose
    * the per-entity reads instead. */
   getDeckSnapshot?(deckId: string): Promise<DeckContents>;
 
