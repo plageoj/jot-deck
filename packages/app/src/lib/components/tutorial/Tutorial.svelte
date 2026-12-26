@@ -36,11 +36,7 @@
   }
 
   function save(changes: Partial<TutorialState>) {
-    settingsStore.update("tutorial", {
-      ...settingsStore.state.tutorial,
-      ...changes,
-      version: TUTORIAL_VERSION,
-    });
+    settingsStore.updateTutorial({ ...changes, version: TUTORIAL_VERSION });
   }
 
   function start(step: number) {

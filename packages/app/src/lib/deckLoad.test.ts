@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import type { Card, Column, Deck, Tag } from "#lib/types.ts";
 import type { DatabaseBackend } from "#lib/db/index.ts";
+import { readDeckSnapshot } from "./__fixtures__/deckSnapshot";
 import { makeCard, makeColumn, makeDeck } from "./__fixtures__/models";
 
 // Snapshot load/commit behavior of DeckData (#74): every deck load reads a
@@ -62,6 +63,7 @@ async function pass(stage: Stage, deckId: string): Promise<void> {
 const mockBackend: Partial<DatabaseBackend> = {
   getAllDecks: async () => decks,
   setSettings: async () => {},
+  getDeckSnapshot: (deckId) => readDeckSnapshot(mockBackend, deckId),
   getColumnsByDeck: async (deckId) => {
     await pass("columns", deckId);
     return content[deckId].columns;
@@ -316,22 +318,5 @@ describe("DeckData deck load snapshots", () => {
     await expect(fresh.reloadDeck()).resolves.toBe(true);
     expect(fresh.deckLoadError).toBeNull();
     expect(fresh.isDeckLoaded).toBe(true);
-  });
-
-  it("uses the backend's one-round-trip snapshot when it offers one", async () => {
-    const perColumn = vi.spyOn(mockBackend, "getCardsByColumn");
-    const { columns, cards, tags } = fixture("deck-2", "snap");
-    mockBackend.getDeckSnapshot = async () => ({
-      columns,
-      cardsByColumn: { [columns[0].id]: cards },
-      tags,
-    });
-    try {
-      await data.selectDeck(makeDeck("deck-2"));
-      expectBoardOf("deck-2", "snap");
-      expect(perColumn).not.toHaveBeenCalled();
-    } finally {
-      delete mockBackend.getDeckSnapshot;
-    }
   });
 });

@@ -18,10 +18,13 @@ import type {
   CreateCardParams,
   ReplaceContentResult,
   DeleteCardResult,
+  DeckContents,
   DeckSeed,
   FirstDeck,
+  SettingsChange,
 } from "./types";
 import type { DatabaseOperations } from "./db-protocol";
+import { applySettingsChanges, parseSettingsObject } from "./settings-changes";
 import { columnDescriptionError } from "../columnRename";
 
 const LOCK_LEASE_MS = 120_000;
@@ -765,6 +768,15 @@ export class SqliteOperations implements DatabaseOperations {
   // Tag Operations (public)
   // ========================================
 
+  getDeckSnapshot(deckId: string): DeckContents {
+    const columns = this.getColumnsByDeck(deckId);
+    return {
+      columns,
+      cardsByColumn: Object.fromEntries(columns.map(({ id }) => [id, this.getCardsByColumn(id)])),
+      tags: this.getTagsByDeck(deckId),
+    };
+  }
+
   getTagsByDeck(deckId: string): Tag[] {
     const rows = this.db.selectArrays(
       `SELECT DISTINCT t.id, t.name
@@ -824,6 +836,12 @@ export class SqliteOperations implements DatabaseOperations {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       [key, value, now]
     );
+  }
+
+  mergeSettings(key: string, changes: SettingsChange[]): void {
+    const settings = parseSettingsObject(this.getSettings(key));
+    applySettingsChanges(settings, changes);
+    this.setSettings(key, JSON.stringify(settings));
   }
 
   // ========================================

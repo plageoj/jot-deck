@@ -281,7 +281,7 @@ describe("TutorialSession practice card", () => {
     session.practiceCardId = "practice";
     const external = async (...cards: ReturnType<typeof makeCard>[]) => {
       boardState.cardsByColumn.set("col-0", cards);
-      await board.data.refreshDeck();
+      await board.data.applyExternalChange(() => true);
       flushSync();
     };
     const practice = makeCard("practice", "col-0", { content: "practice" });

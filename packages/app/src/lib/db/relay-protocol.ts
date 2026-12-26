@@ -7,7 +7,7 @@ import type { DatabaseCommand, DatabaseOutcome } from "./db-protocol";
  * when an older tab could no longer work with a newer one: a changed message,
  * or an operation added or changed in its arguments or result.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /**
  * Every version of the app reads `version` and `type` of every message, `from`
@@ -26,6 +26,11 @@ export type RelayMessage =
   | { type: "want"; from: string }
   /** The leader is stepping down in favour of the addressed tab. */
   | { type: "handoff"; to: string }
+  /** The number of the last change to the data, which only ever grows, and the
+   * tab that made it; null when the number is merely told again. */
+  | { type: "changed"; revision: number; by: string | null }
+  /** The sender may have missed changes and asks the leader for `changed`. */
+  | { type: "sync"; from: string }
   /** The leader cannot answer the addressed tab, which runs another version. */
   | { type: "mismatch"; to: string };
 

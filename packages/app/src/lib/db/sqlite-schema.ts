@@ -5,7 +5,11 @@ import type { Database } from "@sqlite.org/sqlite-wasm";
  * counts the steps a database has been through. Databases saved by earlier
  * versions of the app are still around, so only ever append a step.
  */
-const MIGRATIONS: ((db: Database) => void)[] = [createAppTables, createAppliedWrites];
+const MIGRATIONS: ((db: Database) => void)[] = [
+  createAppTables,
+  createAppliedWrites,
+  createChangeCounter,
+];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -38,6 +42,17 @@ function createAppliedWrites(db: Database): void {
       write_number INTEGER NOT NULL,
       outcome TEXT NOT NULL
     )
+  `);
+}
+
+/**
+ * How many writes have changed the data. Saved, so that a tab can tell whether
+ * it missed a change even after another tab took over the database.
+ */
+function createChangeCounter(db: Database): void {
+  db.exec(`
+    CREATE TABLE change_counter (revision INTEGER NOT NULL);
+    INSERT INTO change_counter (revision) VALUES (0);
   `);
 }
 

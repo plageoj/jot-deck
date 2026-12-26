@@ -304,7 +304,7 @@ test("opens a database saved with an older schema", async ({ context }) => {
   await (await openTab(context)).close();
   await runSql(
     context,
-    `DROP TABLE applied_writes; PRAGMA user_version = 1;
+    `DROP TABLE applied_writes; DROP TABLE change_counter; PRAGMA user_version = 1;
      UPDATE decks SET name = 'From an old version';`,
   );
 

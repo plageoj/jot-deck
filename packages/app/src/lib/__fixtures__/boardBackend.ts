@@ -1,5 +1,6 @@
 import type { Card, Column, Deck } from "#lib/types.ts";
 import type { DatabaseBackend } from "#lib/db/index.ts";
+import { readDeckSnapshot } from "./deckSnapshot";
 import { makeCard, makeColumn, makeDeck } from "./models";
 
 /**
@@ -55,12 +56,19 @@ export function resetBoardState(): void {
   localStorage.clear();
 }
 
+function moveItem<T extends { id: string }>(items: T[], id: string, position: number): T[] {
+  const others = items.filter((item) => item.id !== id);
+  others.splice(position, 0, ...items.filter((item) => item.id === id));
+  return others;
+}
+
 export const mockBackend: Partial<DatabaseBackend> = {
   getAllDecks: () => Promise.resolve(boardState.decks),
   setSettings: () => Promise.resolve(),
   getColumnsByDeck: () => Promise.resolve(boardState.columns),
   getCardsByColumn: (columnId: string) =>
     Promise.resolve(boardState.cardsByColumn.get(columnId) ?? []),
+  getDeckSnapshot: (deckId) => readDeckSnapshot(mockBackend, deckId),
   getTagsByDeck: () => Promise.resolve(boardState.tagsByDeck),
   getDeletedColumns: () => Promise.resolve(boardState.deletedColumns),
   getDeletedCards: () => Promise.resolve(boardState.deletedCards),
@@ -135,10 +143,17 @@ export const mockBackend: Partial<DatabaseBackend> = {
   },
   moveCard: (id, position) => {
     boardState.moveCardCalls.push({ id, position });
+    const column = [...boardState.cardsByColumn].find(([, cards]) => cards.some((c) => c.id === id));
+    if (column) boardState.cardsByColumn.set(column[0], moveItem(column[1], id, position));
     return Promise.resolve(makeCard(id, "", { position }));
   },
   moveCardToColumn: (id, columnId) => {
     boardState.moveCardToColumnCalls.push({ id, column_id: columnId });
+    const moved = [...boardState.cardsByColumn.values()].flat().find((card) => card.id === id);
+    for (const [key, cards] of boardState.cardsByColumn) {
+      const others = cards.filter((card) => card !== moved);
+      boardState.cardsByColumn.set(key, key === columnId && moved ? [...others, moved] : others);
+    }
     return Promise.resolve(makeCard(id, columnId));
   },
   updateCardScore: (id, delta) => {
@@ -147,6 +162,7 @@ export const mockBackend: Partial<DatabaseBackend> = {
   },
   moveColumn: (id, position) => {
     boardState.moveColumnCalls.push({ id, position });
+    boardState.columns = moveItem(boardState.columns, id, position);
     return Promise.resolve(makeColumn(id, "", { position }));
   },
   createDeck: (params) => {

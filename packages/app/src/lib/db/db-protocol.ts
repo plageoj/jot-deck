@@ -6,6 +6,7 @@
  * structured clone drops custom error names.
  */
 
+import { ACTIVE_DECK_SETTING_KEY } from "../types";
 import type { DatabaseBackend } from "./types";
 
 /** Backend methods that need the desktop app, or that callers can do without. */
@@ -21,7 +22,7 @@ type NonSqlMethod =
   | "listActivity"
   | "restoreChanges"
   | "applyRestoreSteps"
-  | "getDeckSnapshot";
+  | "watchChanges";
 
 export type OperationName = Exclude<keyof DatabaseBackend, NonSqlMethod>;
 
@@ -65,12 +66,21 @@ export const OPERATIONS = {
   discardEmptyCard: "write",
   restoreCard: "write",
   getDeletedCards: "read",
+  getDeckSnapshot: "read",
   getTagsByDeck: "read",
   getCardsByTag: "read",
   getTagSuggestions: "read",
   getSettings: "read",
   setSettings: "write",
+  mergeSettings: "write",
 } as const satisfies Record<OperationName, "read" | "write">;
+
+/** Whether a write can change what other tabs show. Edit locks and the note of
+ * the deck last opened are written often, and shown nowhere. */
+export function isShownInOtherTabs(operation: OperationName, args: unknown[]): boolean {
+  if (operation === "acquireCardLock" || operation === "releaseCardLock") return false;
+  return !(operation === "setSettings" && args[0] === ACTIVE_DECK_SETTING_KEY);
+}
 
 export type DatabaseCommand =
   /** Open the database, so a failure surfaces before the first operation. */
@@ -107,6 +117,8 @@ export type WorkerInput =
   | { type: "start"; storage: DatabaseStorage; savedBefore: SavedBefore }
   /** The state of the tab the Worker belongs to. */
   | ({ type: "tab" } & TabState)
+  /** The tab is in use again and may have missed messages while it was not. */
+  | { type: "resume" }
   | DatabaseRequest;
 
 export interface TabState {
@@ -116,7 +128,11 @@ export interface TabState {
 }
 
 /** What a Worker sends to its UI. */
-export type WorkerOutput = { type: "status"; status: DatabaseStatus } | DatabaseResponse;
+export type WorkerOutput =
+  | { type: "status"; status: DatabaseStatus }
+  /** Another tab changed the data. */
+  | { type: "changed" }
+  | DatabaseResponse;
 
 /** Everything about the database that the user may have to act on. */
 export interface DatabaseStatus {

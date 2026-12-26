@@ -114,7 +114,7 @@ describe("when the leading tab closes", () => {
     vi.spyOn(leader.channel, "postMessage").mockImplementation(() => leader.close());
     const outcome = await tab.call("createDeck", { name: "Once" });
 
-    expect(leader.channel.postMessage).toHaveBeenCalledOnce();
+    expect(leader.channel.postMessage).toHaveBeenCalled();
     expect(browser.opened).toBe(2);
     expect(deckNames()).toEqual(["Once"]);
     const id = browser.db.selectValue("SELECT id FROM decks");
@@ -601,5 +601,126 @@ describe("tabs that run different versions of the app", () => {
     await settle();
     expect(write.outcome).toMatchObject({ ok: true });
     expect(older.status.outdated).toBe("still-saving");
+  });
+});
+
+describe("telling tabs about changes by others", () => {
+  const rename = (tab: FakeTab, name: string) => tab.call("updateDeck", "deck", name);
+  let leader: FakeTab;
+  let tab: FakeTab;
+  let other: FakeTab;
+  const changes = () => [leader, tab, other].map((each) => each.changes);
+
+  beforeEach(async () => {
+    leader = await openTab();
+    browser.db.exec("INSERT INTO decks VALUES ('deck', 'Deck', 'created_desc', '', '')");
+    tab = await openTab();
+    other = await openTab();
+  });
+
+  it("tells every tab but the one that wrote", async () => {
+    expect(changes()).toEqual([0, 0, 0]);
+    await rename(tab, "A");
+    await settle();
+    expect(changes()).toEqual([1, 0, 1]);
+    await rename(leader, "B");
+    await settle();
+    expect(changes()).toEqual([1, 1, 2]);
+  });
+
+  it("tells of a write only once it is settled", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    browser.db.exec(
+      `CREATE TRIGGER broken BEFORE INSERT ON applied_writes
+       BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+    );
+    void tab.call("createDeck", { name: "Late" });
+    await pass(5_000);
+    expect(changes()).toEqual([0, 0, 0]);
+    browser.db.exec("DROP TRIGGER broken");
+    await pass(10_000);
+    expect(changes()).toEqual([1, 0, 1]);
+  });
+
+  it("stays quiet about writes that change nothing on screen", async () => {
+    const card = "card";
+    browser.db.exec(`
+      INSERT INTO columns (id, deck_id, name, position, created_at, updated_at)
+        VALUES ('column', 'deck', 'Column', 0, '', '');
+      INSERT INTO cards (id, column_id, content, position, created_at, updated_at)
+        VALUES ('${card}', 'column', '', 0, '', '');
+    `);
+    await tab.call("acquireCardLock", card, "gui:tab");
+    await tab.call("releaseCardLock", card, "gui:tab");
+    await tab.call("setSettings", "active_deck_id", '"deck"');
+    await tab.call("ensureFirstDeck", { name: "Unused", columns: [] });
+    await tab.call("updateDeck", "missing", "Fails");
+    await settle();
+    expect(changes()).toEqual([0, 0, 0]);
+    await tab.call("mergeSettings", "app", [{ path: ["theme"], value: "dark" }]);
+    await settle();
+    expect(changes()).toEqual([1, 0, 1]);
+  });
+
+  it("does not call changes from before a tab opened new, nor a change of leader", async () => {
+    await rename(tab, "A");
+    const late = await openTab();
+    leader.close();
+    await late.call("getAllDecks");
+    await pass(100);
+    expect(browser.opened).toBe(2);
+    expect([late.changes, tab.changes, other.changes]).toEqual([0, 0, 1]);
+  });
+
+  it("makes up for a message lost with the leader that committed", async () => {
+    // Closed after the commit, before it told anybody.
+    vi.spyOn(leader.channel, "postMessage").mockImplementation(() => leader.close());
+    await rename(tab, "A");
+    await settle();
+    expect(other.changes).toBe(1);
+  });
+
+  /** Drops what the tab receives, as a browser may do while it is frozen. */
+  function deafen(target: FakeTab) {
+    const drop = (event: Event) => event.stopImmediatePropagation();
+    const dispatch = vi.spyOn(target.channel, "dispatchEvent").mockImplementation((event) => {
+      drop(event);
+      return true;
+    });
+    return () => dispatch.mockRestore();
+  }
+
+  it("makes up for messages lost while a tab was frozen, once it resumes", async () => {
+    const listen = deafen(other);
+    await rename(tab, "A");
+    await rename(tab, "B");
+    listen();
+    await pass(1_000);
+    expect(other.changes).toBe(0);
+
+    other.resume();
+    await settle();
+    expect(other.changes).toBe(1);
+    other.resume();
+    await settle();
+    expect(changes()).toEqual([2, 0, 1]);
+  });
+
+  it("notices a lost message by the tab's own next write", async () => {
+    const listen = deafen(other);
+    await rename(tab, "A");
+    listen();
+    await rename(other, "B");
+    expect(other.changes).toBe(1);
+  });
+
+  it("makes up for messages a leader could not send, once that resumes", async () => {
+    vi.spyOn(leader.channel, "postMessage").mockImplementationOnce(() => {});
+    await rename(leader, "A");
+    await settle();
+    expect(changes()).toEqual([0, 0, 0]);
+    leader.resume();
+    await settle();
+    expect(changes()).toEqual([0, 1, 1]);
   });
 });

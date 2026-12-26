@@ -137,13 +137,64 @@ describe("CardEditSessions", () => {
   it("keeps renewing a session whose save-and-release failed", async () => {
     const { backend, sessions } = createSessions();
     const session = await sessions.start("card-1");
-    backend.updateCardContentCasAndRelease.mockRejectedValueOnce(new Error("conflict"));
+    backend.updateCardContentCasAndRelease.mockRejectedValue(new Error("conflict"));
 
     await expect(sessions.save(session, "final", true)).rejects.toThrow("conflict");
 
     expect(sessions.isActive(session)).toBe(true);
+    const calls = backend.acquireCardLock.mock.calls.length;
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(backend.acquireCardLock).toHaveBeenCalledTimes(2);
+    expect(backend.acquireCardLock).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  describe("when the version changed during the edit", () => {
+    const conflict = new Error("the card was modified");
+
+    it("saves if others only moved cards", async () => {
+      const { backend, sessions } = createSessions();
+      const session = await sessions.start("card-1");
+      for (const content of ["first", "second"]) {
+        backend.updateCardContentCasOwned.mockRejectedValueOnce(conflict);
+        await sessions.save(session, content, false);
+        // The lock names the card as it is stored.
+        backend.acquireCardLock.mockImplementation(async (id, owner) =>
+          lockedCard(id, owner, content),
+        );
+      }
+      backend.updateCardContentCasAndRelease.mockRejectedValueOnce(conflict);
+      await sessions.save(session, "final", true);
+      const { updated_at } = await backend.acquireCardLock.mock.results.at(-1)!.value;
+      expect(backend.updateCardContentCasAndRelease).toHaveBeenLastCalledWith(
+        "card-1",
+        session.owner,
+        "final",
+        updated_at,
+      );
+      expect(sessions.isActive(session)).toBe(false);
+    });
+
+    it("does not overwrite other content", async () => {
+      const { backend, sessions } = createSessions();
+      const session = await sessions.start("card-1");
+      backend.updateCardContentCasOwned.mockRejectedValueOnce(conflict);
+      backend.acquireCardLock.mockResolvedValueOnce(lockedCard("card-1", "me", "theirs"));
+      await expect(sessions.save(session, "mine", false)).rejects.toBe(conflict);
+      expect(backend.updateCardContentCasOwned).toHaveBeenCalledOnce();
+    });
+
+    it("reports the first failure when the lock is lost or nothing changed", async () => {
+      const { backend, sessions } = createSessions();
+      const session = await sessions.start("card-1");
+      backend.updateCardContentCasOwned.mockRejectedValue(conflict);
+      backend.acquireCardLock.mockRejectedValueOnce(new Error("locked by another"));
+      await expect(sessions.save(session, "mine", false)).rejects.toBe(conflict);
+      backend.acquireCardLock.mockResolvedValueOnce({
+        ...lockedCard("card-1", session.owner),
+        updated_at: session.expectedUpdatedAt,
+      });
+      await expect(sessions.save(session, "mine", false)).rejects.toBe(conflict);
+      expect(backend.updateCardContentCasOwned).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("keeps a session whose release failed so it can be retried", async () => {

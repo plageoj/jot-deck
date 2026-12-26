@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { DeckData } from "#lib/deckData.svelte.ts";
 import type { FocusManager } from "#lib/focusManager.svelte.ts";
-import { makeColumn } from "./__fixtures__/models";
+import { makeCard, makeColumn } from "./__fixtures__/models";
 import { setupBoard } from "./__fixtures__/boardHarness";
 import { executeGlobalAction } from "./actionDispatchHelpers";
 import { settingsStore } from "./settings.svelte";
@@ -62,16 +62,22 @@ describe("executeGlobalAction", () => {
     expect(data.activeTagFilter).toBeNull();
   });
 
-  it("reloadDeck clamps focus only when the reload commits", async () => {
-    const reload = vi.spyOn(data, "reloadDeck").mockResolvedValue(false);
-    const clamp = vi.spyOn(focus, "clampToLoadedDeck");
+  it("reloadDeck keeps focus on the same card", async () => {
+    data.columns = [makeColumn("col-0", "deck-1", { position: 0 })];
+    data.cardsByColumn = { "col-0": [makeCard("a", "col-0"), makeCard("b", "col-0")] };
+    focus.focusMode = "card";
+    focus.focusedCardIndex = 0;
+    vi.spyOn(data, "reloadDeck").mockImplementation(async () => {
+      data.aroundBoardChange!(() => {
+        data.cardsByColumn = {
+          "col-0": ["new", "a", "b"].map((id) => makeCard(id, "col-0")),
+        };
+      }, false);
+      return true;
+    });
 
-    await executeGlobalAction("reloadDeck", data, focus);
-    expect(clamp).not.toHaveBeenCalled();
-
-    reload.mockResolvedValue(true);
-    await executeGlobalAction("reloadDeck", data, focus);
-    expect(clamp).toHaveBeenCalledOnce();
+    expect(await executeGlobalAction("reloadDeck", data, focus)).toBe(true);
+    expect([focus.focusMode, focus.focusedCardIndex]).toEqual(["card", 1]);
   });
 
   it("undo clamps a focus index left past the last column", async () => {

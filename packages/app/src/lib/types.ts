@@ -161,3 +161,9 @@ export interface RestoreReport {
 export type RestoreStepsResult =
   | { status: "applied"; inverse: RestoreStep[]; skipped: number }
   | { status: "locked" };
+
+/** Shared `settings` key the MCP bridge reads to flag the `active` deck in
+ * `list_decks` — a hint for agents, not a default (008-mcp-server.md).
+ * Value: the deck ULID as JSON. Keep in sync with `setting::ACTIVE_DECK_KEY`
+ * in crates/core. */
+export const ACTIVE_DECK_SETTING_KEY = "active_deck_id";

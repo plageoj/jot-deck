@@ -425,7 +425,7 @@ describe("FocusManager focus helpers", () => {
     const existing = [makeCard("a", "col-1"), makeCard("b", "col-1")];
     data.cardsByColumn = { "col-1": [...existing, makeCard("new", "col-1")] };
     focus.focusedCardIndex = 0;
-    focus.rememberFocusBeforeNewCard("new", "column", 0);
+    focus.rememberFocusBeforeNewCard("new", "column", "a");
     focus.focusedCardIndex = 2;
     focus.startEdit("new");
     data.cardsByColumn = { "col-1": existing };
@@ -443,12 +443,14 @@ describe("FocusManager focus helpers", () => {
     data.cardsByColumn = {
       "col-1": [makeCard("a", "col-1"), makeCard("new", "col-1"), makeCard("x", "col-1")],
     };
-    focus.rememberFocusBeforeNewCard("new", "card", 0);
+    focus.rememberFocusBeforeNewCard("new", "card", "a");
     focus.focusedCardIndex = 1;
     focus.startEdit("new");
     // The user clicks card "x"; then the empty new card is discarded.
     focus.handleFocusCard(0, 2);
-    data.cardsByColumn = { "col-1": [makeCard("a", "col-1"), makeCard("x", "col-1")] };
+    data.aroundBoardChange!(() => {
+      data.cardsByColumn = { "col-1": [makeCard("a", "col-1"), makeCard("x", "col-1")] };
+    }, false);
 
     focus.exitEdit();
 
@@ -461,7 +463,7 @@ describe("FocusManager focus helpers", () => {
     const focus = new FocusManager(data);
     data.columns = [makeColumn("col-1", "deck-1")];
     data.cardsByColumn = { "col-1": [makeCard("a", "col-1"), makeCard("new", "col-1")] };
-    focus.rememberFocusBeforeNewCard("new", "card", 0);
+    focus.rememberFocusBeforeNewCard("new", "card", "a");
     focus.focusedCardIndex = 1;
     focus.startEdit("new");
 

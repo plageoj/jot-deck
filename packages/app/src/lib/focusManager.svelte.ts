@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 import type { LinkHints } from "./externalLinks";
 import type { FocusMode } from "#lib/keybindings.ts";
 import type { Card } from "#lib/types.ts";
@@ -14,6 +15,23 @@ type PersistedFocusState = {
   lastFocusedCardByColumn: Record<string, number>;
   focusMode: PersistedFocusMode;
 };
+
+/** Where the cards and columns were before the board changed. */
+interface BoardOrder {
+  columnIds: string[];
+  cardIds: Record<string, string[]>;
+}
+
+/** Index in `after` of the item at `index` in `before`. If it is gone: of the
+ * item that followed it, else the one before it, as after deleting it here. */
+function followItem(before: readonly string[], index: number, after: readonly string[]): number {
+  index = Math.max(0, index);
+  for (const id of [...before.slice(index), ...before.slice(0, index).reverse()]) {
+    const found = after.indexOf(id);
+    if (found !== -1) return found;
+  }
+  return Math.min(index, Math.max(0, after.length - 1));
+}
 
 export class FocusManager {
   private readonly data: DeckData;
@@ -48,6 +66,14 @@ export class FocusManager {
   // Scroll callback — set by the page component after mount
   onScrollToColumn: ((index: number) => void) | null = null;
 
+  /** Called when focus went to an item that the keys typed so far were not meant
+   * for: a neighbour, after the focused one was removed outside this window
+   * (whichever load brought that in), or something on another deck. */
+  onFocusReplaced: (() => void) | null = null;
+
+  /** For each column that was deleted while it had focus, the one focus went to. */
+  private readonly columnFocusedInstead = new Map<string, string>();
+
   // Deck currently associated with persistence. Only set via setCurrentDeck.
   private currentDeckId: string | null = null;
 
@@ -61,13 +87,117 @@ export class FocusManager {
   // `restore` — unless the user moved focus meanwhile, which clears it.
   private newCard: {
     cardId: string;
-    columnIndex: number;
-    cardIndex: number;
-    restore: { mode: PersistedFocusMode; cardIndex: number } | null;
+    restore: { mode: PersistedFocusMode; cardId: string | null } | null;
   } | null = null;
 
   constructor(data: DeckData) {
     this.data = data;
+    data.aroundBoardChange = (change, isExternal) => this.followBoardChange(change, isExternal);
+    data.onRestored = (type, id) => {
+      if (type === "card") this.focusRestoredCard(id);
+      else this.focusRestoredColumn(id);
+    };
+  }
+
+  // Focus is stored as indices. Everything that replaces the columns or cards of
+  // the loaded deck goes through here, so that it stays on the same card and
+  // column even if the change brings in what others added, moved or deleted.
+  private followBoardChange(change: () => void, isExternal: boolean) {
+    const before = this.boardOrder();
+    const columnIndex = this.focusedColumnIndex;
+    const cardIndex = this.focusedCardIndex;
+    change();
+    const columnId = before.columnIds[columnIndex];
+    // Nothing was focused, e.g. because the deck has just been selected.
+    if (columnId === undefined) return;
+
+    const after = this.boardOrder();
+    for (const [id, index] of Object.entries(this.lastFocusedCardByColumn)) {
+      if (!before.cardIds[id] || !after.cardIds[id]) continue;
+      const followed = followItem(before.cardIds[id], index, after.cardIds[id]);
+      if (followed !== index) this.lastFocusedCardByColumn[id] = followed;
+    }
+
+    const mode = this.focusMode === "command" ? this.previousFocusMode : this.focusMode;
+    const cardId = before.cardIds[columnId]?.[cardIndex];
+    const card = mode === "column" || !cardId ? null : this.locateCard(cardId);
+    if (card) {
+      this.focusedColumnIndex = card.columnIndex;
+      this.focusedCardIndex = card.cardIndex;
+    } else {
+      this.focusedColumnIndex = followItem(before.columnIds, columnIndex, after.columnIds);
+      if (after.columnIds[this.focusedColumnIndex] === columnId) {
+        this.focusedCardIndex = followItem(
+          before.cardIds[columnId] ?? [],
+          cardIndex,
+          after.cardIds[columnId] ?? [],
+        );
+      } else {
+        this.focusedCardIndex = 0;
+        this.restoreCardIndex();
+      }
+    }
+    this.leaveEmptyCardFocus();
+    // A column can come back by other ways than undo, which leaves its entry here,
+    // and then be deleted without having focus.
+    for (const id of before.columnIds) {
+      if (!after.columnIds.includes(id)) this.columnFocusedInstead.delete(id);
+    }
+    const focusedColumnId = after.columnIds[this.focusedColumnIndex];
+    if (!after.columnIds.includes(columnId) && focusedColumnId) {
+      this.columnFocusedInstead.set(columnId, focusedColumnId);
+    }
+
+    const isGone = mode === "column" ? !after.columnIds.includes(columnId) : !card;
+    const isReplaced =
+      isGone && ![columnId, cardId].some((id) => id && this.data.wasRemovedHere(id));
+    if (isReplaced) this.onFocusReplaced?.();
+    if ((isExternal || isReplaced) && this.focusedColumnIndex !== columnIndex) {
+      void tick().then(() => this.scrollToFocusedColumn());
+    }
+  }
+
+  private boardOrder(): BoardOrder {
+    const { columns, cardsByColumn } = this.data;
+    return {
+      columnIds: columns.map(({ id }) => id),
+      cardIds: Object.fromEntries(
+        columns.map(({ id }) => [id, (cardsByColumn[id] ?? []).map((card) => card.id)]),
+      ),
+    };
+  }
+
+  /** Card focus needs a card. Applies to the mode a palette returns to as well. */
+  private leaveEmptyCardFocus() {
+    const column = this.data.columns[this.focusedColumnIndex];
+    if (column && (this.data.cardsByColumn[column.id] ?? []).length > 0) return;
+    if (this.focusMode === "card") this.focusMode = "column";
+    else if (this.focusMode === "command" && this.previousFocusMode === "card") {
+      this.previousFocusMode = "column";
+    }
+  }
+
+  /** Undoing a delete puts focus back on the card, unless the user has moved on
+   * to another column. */
+  private focusRestoredCard(cardId: string) {
+    const location = this.locateCard(cardId);
+    if (this.focusMode === "card" && location?.columnIndex === this.focusedColumnIndex) {
+      this.focusedCardIndex = location.cardIndex;
+    }
+  }
+
+  /** The same for a column: if focus is still on the one it went to when the
+   * column was deleted, it goes back. */
+  private focusRestoredColumn(columnId: string) {
+    const index = this.data.columns.findIndex(({ id }) => id === columnId);
+    const focused = this.data.columns[this.focusedColumnIndex];
+    if (index === -1 || !focused || this.columnFocusedInstead.get(columnId) !== focused.id) return;
+    if (this.focusMode !== "column" && this.focusMode !== "card") return;
+    this.saveCurrentCardIndex();
+    this.focusedColumnIndex = index;
+    this.restoreCardIndex();
+    this.leaveEmptyCardFocus();
+    void tick().then(() => this.scrollToFocusedColumn());
   }
 
   scrollToFocusedColumn() {
@@ -120,11 +250,18 @@ export class FocusManager {
     this.focusMode = "edit";
   }
 
-  /** Remember the current column/card focus as the place to return to if the
-   * new card `cardId` is discarded when its editor exits. */
-  rememberFocusBeforeNewCard(cardId: string, mode: PersistedFocusMode, cardIndex: number) {
-    const location = this.locateCard(cardId);
-    this.newCard = location && { cardId, ...location, restore: { mode, cardIndex } };
+  /** Remember where focus was before the new card `cardId`: the place to return
+   * to if it is discarded when its editor exits. Without a `previousCardId`
+   * focus stays next to where the new card was. */
+  rememberFocusBeforeNewCard(
+    cardId: string,
+    mode: PersistedFocusMode,
+    previousCardId: string | null,
+  ) {
+    this.newCard = this.locateCard(cardId) && {
+      cardId,
+      restore: { mode, cardId: previousCardId },
+    };
   }
 
   exitEdit() {
@@ -134,16 +271,15 @@ export class FocusManager {
     this.editingCardId = null;
     this.focusMode = "card";
     if (newCard === null || newCard.cardId !== cardId || this.locateCard(cardId)) return;
+    // Without `restore` the user moved focus while editing (e.g. clicked another
+    // card), which is kept.
     if (newCard.restore) {
       this.focusMode = newCard.restore.mode;
-      this.focusedCardIndex = newCard.restore.cardIndex;
-    } else if (
-      // The user moved focus while editing (e.g. clicked another card). Keep
-      // that choice, following its card up past the removed one.
-      this.focusedColumnIndex === newCard.columnIndex &&
-      this.focusedCardIndex > newCard.cardIndex
-    ) {
-      this.focusedCardIndex--;
+      const previous = newCard.restore.cardId && this.locateCard(newCard.restore.cardId);
+      if (previous) {
+        this.focusedColumnIndex = previous.columnIndex;
+        this.focusedCardIndex = previous.cardIndex;
+      }
     }
     this.clampToCurrentDeck();
   }
@@ -221,6 +357,7 @@ export class FocusManager {
       this.persistCurrent();
     }
     this.currentDeckId = deckId;
+    this.columnFocusedInstead.clear();
 
     if (deckId) {
       const state = this.loadState(deckId);
@@ -238,6 +375,7 @@ export class FocusManager {
     // Park focus on the column until clampToLoadedDeck runs against the
     // freshly loaded column list. The persisted mode is applied there.
     this.focusMode = "column";
+    this.onFocusReplaced?.();
   }
 
   /**

@@ -50,8 +50,11 @@ test.describe("Tutorial on first launch", () => {
     await expect(page.locator(".cm-content")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(coachmark(page)).toContainText("Create a practice card again");
-    await page.keyboard.press("o");
-    await expect(page.locator(".cm-content")).toBeFocused();
+    // The card leaves the board a moment before the editor lets go of the keys.
+    await expect(async () => {
+      await page.keyboard.press("o");
+      await expect(page.locator(".cm-content")).toBeFocused({ timeout: 1_000 });
+    }).toPass();
     await typeInEditor(page, "practice");
     await page.keyboard.press("Control+Enter");
 

@@ -102,6 +102,7 @@ describe("createWorkerHandler", () => {
       { type: "start", storage: "browser", savedBefore: false },
       { id: "1", type: "call", operation: "createDeck", args: [{ name: "Deck" }] },
       { type: "tab", visible: false, deckName: "Work" },
+      { type: "resume" },
     );
     await vi.waitFor(() =>
       expect(posted).toEqual([
@@ -111,9 +112,12 @@ describe("createWorkerHandler", () => {
     );
     expect(request.mock.calls.map(([name]) => name)).toContain("jot-deck:deck:Work");
     await vi.waitFor(() =>
-      expect(channel.postMessage).toHaveBeenLastCalledWith(
+      expect(channel.postMessage).toHaveBeenCalledWith(
         expect.objectContaining({ type: "leader", visible: false }),
       ),
+    );
+    expect(channel.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "changed", revision: 1 }),
     );
   });
 });

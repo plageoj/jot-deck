@@ -51,6 +51,9 @@ export class ActionDispatcher {
   constructor(data: DeckData, focus: FocusManager) {
     this.data = data;
     this.focus = focus;
+    // The second `d` of a `dd` must not hit the card that took the place of the
+    // one it was started on.
+    focus.onFocusReplaced = () => this.keyProcessor.reset();
     this.boardActions = new BoardActionExecutors(() => ({
       data: this.data,
       focus: this.focus,

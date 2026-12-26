@@ -18,6 +18,14 @@
  *   in the queue and runs again.
  * - A write that was sent may have been applied, so only an answer settles it.
  *   A tab that cannot open the database keeps it for whoever can.
+ *
+ * How a tab learns about the changes of others, even if messages got lost:
+ * - The database counts the changes, and every message about them carries that
+ *   number. Any later message therefore makes up for the ones missed before.
+ * - A new leader tells the number, which covers changes whose leader closed
+ *   before telling. A tab in use again asks for it (`resume`).
+ * - A tab's own change is skipped only if its number follows the last one known,
+ *   so that a missed change right before it is noticed.
  */
 
 import {
@@ -62,6 +70,8 @@ const RETRY_STEP_MS = 500;
 export interface DatabaseSession {
   execute(operation: OperationName, args: unknown[]): unknown;
   executeOnce(key: WriteKey, operation: OperationName, args: unknown[]): DatabaseOutcome | null;
+  /** Number of the last change to the data. */
+  revision(): number;
   forgetClientsExcept(clientIds: string[]): void;
   /** Release the files, so that another tab can open them. */
   close(): void;
@@ -114,6 +124,10 @@ export class DatabaseCoordinator {
   /** Grows with every sign of life from a leader. */
   private contacts = 0;
 
+  /** The last change this tab knows of. Null until the first answer, before
+   * which the UI has read nothing that could be out of date. */
+  private revision: number | null = null;
+
   /** The tab a hand-off is meant for; everyone else lets it go first. */
   private heir: string | null = null;
   private heirTimer: ReturnType<typeof setTimeout> | undefined;
@@ -162,6 +176,13 @@ export class DatabaseCoordinator {
     // A leader that got hidden asks for a visible tab to take over.
     if (this.role === "leading" && !tab.visible) this.announce();
     this.offerToLead();
+  }
+
+  /** The tab may have missed messages. A leader has not missed any itself, but
+   * others may have, if this tab was frozen while leading. */
+  resume(): void {
+    if (this.role === "leading") this.tellRevision(null);
+    else if (this.role === "following") this.send({ type: "sync", from: this.clientId });
   }
 
   // --- Leadership ---
@@ -229,7 +250,9 @@ export class DatabaseCoordinator {
     this.heir = null;
     this.canOpen = true;
     this.onOpened();
+    this.learnRevision(session.revision(), null);
     this.announce();
+    this.tellRevision(null);
     this.flush();
 
     await steppedDown;
@@ -374,10 +397,15 @@ export class DatabaseCoordinator {
   ): DatabaseOutcome | null {
     if (command.type === "open") return { ok: true };
     const { operation, args } = command;
+    const session = this.session!;
     try {
-      return write === null
-        ? { ok: true, value: this.session!.execute(operation, args) }
-        : this.session!.executeOnce({ clientId, number: write }, operation, args);
+      if (write === null) return { ok: true, value: session.execute(operation, args) };
+      const outcome = session.executeOnce({ clientId, number: write }, operation, args);
+      if (session.revision() !== this.revision) {
+        this.learnRevision(session.revision(), clientId);
+        this.tellRevision(clientId);
+      }
+      return outcome;
     } catch (error) {
       if (error instanceof UnsettledWriteError) {
         console.warn("[db]", error);
@@ -397,6 +425,20 @@ export class DatabaseCoordinator {
   private resend(): void {
     if (this.role !== "following") return;
     for (const request of this.queue) if (request.sent) this.relay(request);
+  }
+
+  // --- Changes to the data ---
+
+  private learnRevision(revision: number, by: string | null): void {
+    const known = this.revision;
+    if (known !== null && revision <= known) return;
+    this.revision = revision;
+    const isOwn = by === this.clientId && revision === (known ?? 0) + 1;
+    if (known !== null && !isOwn) this.options.post({ type: "changed" });
+  }
+
+  private tellRevision(by: string | null): void {
+    if (this.revision !== null) this.send({ type: "changed", revision: this.revision, by });
   }
 
   // --- Messages from other tabs ---
@@ -434,12 +476,20 @@ export class DatabaseCoordinator {
       case "handoff":
         this.letFirst(message.to);
         break;
+      case "changed":
+        this.learnRevision(message.revision, message.by);
+        break;
+      case "sync":
+        if (this.role === "leading") this.tellRevision(null);
+        break;
     }
   }
 
   private onRequest(message: Extract<RelayMessage, { type: "request" }>): void {
     if (this.role === "opening") this.send({ type: "opening", to: message.from });
     if (this.role !== "leading") return;
+    // A tab that has just opened starts to count from here.
+    if (message.command.type === "open") this.tellRevision(null);
     const outcome = this.run(message.from, message.command, message.write);
     if (outcome) this.send({ type: "response", to: message.from, id: message.id, outcome });
   }

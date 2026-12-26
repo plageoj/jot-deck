@@ -57,6 +57,34 @@ describe("ExternalChangeEvents subscriptions", () => {
     expect(onExternalChange).not.toHaveBeenCalled();
   });
 
+  it("listens to the backend outside Tauri", async () => {
+    mockIsTauri.mockReturnValue(false);
+    const unwatch = vi.fn();
+    const watchBackend = vi.fn((_listener: () => void) => unwatch);
+    events = new ExternalChangeEvents({ watchBackend, onExternalChange, onReporterStream });
+    await events.start();
+    await events.start();
+    expect(watchBackend).toHaveBeenCalledOnce();
+    // The backend reports what was missed before, so there is no first reload.
+    vi.advanceTimersByTime(1_000);
+    expect(onExternalChange).not.toHaveBeenCalled();
+
+    watchBackend.mock.calls[0][0]();
+    vi.advanceTimersByTime(250);
+    expect(onExternalChange).toHaveBeenCalledOnce();
+    events.stop();
+    expect(unwatch).toHaveBeenCalledOnce();
+  });
+
+  it("does not wait for the end of a stream of changes", () => {
+    for (let i = 0; i < 40; i++) {
+      events.requestExternalChange();
+      vi.advanceTimersByTime(100);
+    }
+    expect(onExternalChange.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(onExternalChange.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+
   it("subscribes to every channel and reconciles once after subscribing", async () => {
     await events.start();
 
