@@ -391,6 +391,13 @@ describe("ActionDispatcher.executeCommand", () => {
     expect(focus.showCheatsheet).toBe(true);
   });
 
+  it("starts the tutorial through its callback", () => {
+    const onStartTutorial = vi.fn();
+    dispatcher.onStartTutorial = onStartTutorial;
+    dispatcher.executeCommand("startTutorial");
+    expect(onStartTutorial).toHaveBeenCalledOnce();
+  });
+
   it("newDeck delegates to data.createDeck", async () => {
     await dispatcher.executeCommand("newDeck");
     expect(boardState.createDeckCalls).toBe(1);

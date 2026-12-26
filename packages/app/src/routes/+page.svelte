@@ -27,6 +27,7 @@
     type ColumnRename,
     type ColumnRenameField,
   } from "#lib/columnRename.ts";
+  import { loadTutorial } from "#lib/tutorial/loader.ts";
   import { FocusManager } from "#lib/focusManager.svelte.ts";
   import { ActionDispatcher } from "#lib/actionDispatcher.svelte.ts";
   import {
@@ -166,6 +167,35 @@
 
   let pageMounted = false;
 
+  let Tutorial = $state.raw<Awaited<ReturnType<typeof loadTutorial>> | null>(null);
+  let tutorialRef = $state<{ focusControls: () => void } | null>(null);
+  let tutorialEntry = $state<"firstLaunch" | "manual" | null>(null);
+
+  /** Asked for by the user, or offered on the very first launch. */
+  async function openTutorial(entry: "firstLaunch" | "manual") {
+    if (tutorialEntry) {
+      tutorialRef?.focusControls();
+      return;
+    }
+    try {
+      const component = await loadTutorial();
+      if (!pageMounted || tutorialEntry) return;
+      Tutorial = component;
+      tutorialEntry = entry;
+    } catch (e) {
+      console.error("Failed to load the tutorial:", e);
+      if (entry === "manual") data.error = "Failed to load the tutorial. Try again.";
+    }
+  }
+
+  function offerTutorial() {
+    const { prompted, completed } = settingsStore.state.tutorial;
+    // A device without a keyboard has already been told the app needs one.
+    if (data.isFirstLaunch && !prompted && !completed && !showTouchNotice) {
+      void openTutorial("firstLaunch");
+    }
+  }
+
   onMount(async () => {
     pageMounted = true;
     focus.onScrollToColumn = (index) => deckComponent?.scrollToColumn(index);
@@ -187,6 +217,7 @@
       const col = data.columns[focus.focusedColumnIndex];
       if (col) handleDeleteColumn(col);
     };
+    actions.onStartTutorial = () => void openTutorial("manual");
     actions.onStartEdit = startCardEdit;
     window.addEventListener("keydown", actions.handleKeydown);
     window.addEventListener("paste", actions.handlePaste);
@@ -207,6 +238,7 @@
           // board is on screen so the first edit doesn't wait on it. A failed
           // preload is retried by the first edit.
           loadCardEditor().catch(() => {});
+          offerTutorial();
           if (!startupTraceEnabled) return;
           return reportStartup({
             columns: data.columns.length,
@@ -645,6 +677,10 @@
 {#if focus.showCheatsheet}
   <KeybindingCheatsheet
     mode={focus.focusMode === "command" ? focus.previousFocusMode : focus.focusMode}
+    onStartTutorial={() => {
+      focus.showCheatsheet = false;
+      void openTutorial("manual");
+    }}
     onClose={() => (focus.showCheatsheet = false)}
   />
 {/if}
@@ -661,6 +697,10 @@
     onOpenAbout={() => {
       focus.showSettings = false;
       focus.showAbout = true;
+    }}
+    onStartTutorial={() => {
+      focus.showSettings = false;
+      void openTutorial("manual");
     }}
     onClose={() => (focus.showSettings = false)}
   />
@@ -687,6 +727,16 @@
     onStart={(reporterId) => data.startReporter(reporterId)}
     onStop={(reporterId) => data.stopReporter(reporterId)}
     onClose={() => (focus.showReporters = false)}
+  />
+{/if}
+
+{#if Tutorial && tutorialEntry}
+  <Tutorial
+    bind:this={tutorialRef}
+    entry={tutorialEntry}
+    {data}
+    {focus}
+    onClose={() => (tutorialEntry = null)}
   />
 {/if}
 

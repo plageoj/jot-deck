@@ -44,6 +44,7 @@ export class ActionDispatcher {
   onRenameColumn: (() => void) | null = null;
   onEditColumnDescription: (() => void) | null = null;
   onDeleteColumn: (() => void) | null = null;
+  onStartTutorial: (() => void) | null = null;
   onStartEdit: (cardId: string, entry?: EditEntry) => void | Promise<void> = (cardId) =>
     this.focus.startEdit(cardId);
 
@@ -460,6 +461,9 @@ export class ActionDispatcher {
         break;
       case "showShortcuts":
         this.focus.showCheatsheet = true;
+        break;
+      case "startTutorial":
+        this.onStartTutorial?.();
         break;
       default:
         this.dispatchAction(action);
