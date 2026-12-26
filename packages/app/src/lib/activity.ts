@@ -127,9 +127,11 @@ export function restoreDiff(
 ): DiffLine[] {
   // A column update restores only the attributes it touched, and only those
   // are in `current`.
-  const before =
+  const restored =
     change.before &&
     Object.fromEntries(Object.entries(change.before).filter(([key]) => key in current));
+  // What would become readable comes along in `current` and stays as it is.
+  const before = current.exposes ? { ...current, ...restored } : restored;
   return diffLines(valueLines(change, current, label), valueLines(change, before, label));
 }
 
@@ -205,5 +207,25 @@ const REFUSALS: Record<Exclude<RestoreOutcome["status"], "restored">, string> = 
 };
 
 export function refusalText(outcome: RestoreOutcome): string | null {
-  return outcome.status === "restored" ? null : REFUSALS[outcome.status];
+  if (outcome.status === "restored") return null;
+  if (outcome.status === "changed") {
+    if (outcome.current.exposes) return "agents could read it again";
+    if (outcome.current.deleted) return "deleted again since";
+  }
+  return REFUSALS[outcome.status];
+}
+
+/** What the user agrees to by restoring over the `current` value. */
+export function confirmationText(change: ChangeRecord, current: ChangeValue): string {
+  if (current.exposes) {
+    const cards = `${current.card_count} ${current.card_count === 1 ? "card" : "cards"}`;
+    return change.target_kind === "column"
+      ? `This column is private. Restoring makes it public: agents (MCP clients and Reporters) will be able to read it and its ${cards} again.`
+      : "This card is in a private column. Restoring moves it to a public one: agents (MCP clients and Reporters) will be able to read it again.";
+  }
+  if (current.deleted) {
+    const time = new Date(String(current.deleted_at)).toLocaleString();
+    return `This card was brought back and deleted again on ${time}. Restoring takes it out of the trash:`;
+  }
+  return "Restoring replaces the current value as shown:";
 }

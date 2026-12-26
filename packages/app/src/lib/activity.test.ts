@@ -3,6 +3,7 @@ import {
   authorName,
   changeTarget,
   changeVerb,
+  confirmationText,
   diffLines,
   groupChanges,
   recordedDiff,
@@ -149,6 +150,46 @@ describe("change diffs", () => {
   });
 });
 
+describe("restores that would let agents read again", () => {
+  const move = makeChange("x", {
+    op: "move_card",
+    target_kind: "card",
+    before: { column_id: "col-1", after_card_id: null },
+    after: { column_id: "col-2", after_card_id: null },
+  });
+  const update = makeChange("y", {
+    op: "update_column",
+    target_kind: "column",
+    before: { name: "A", description: null, private: false },
+    after: { name: "A", description: null, private: true },
+  });
+
+  it("shows what would become readable next to the change", () => {
+    const current = { column_id: "col-2", after_card_id: null, exposes: true, content: "a\nb" };
+    expect(compact(restoreDiff(move, current, label))).toEqual([
+      "-Column: (no longer exists)",
+      "+Column: Inbox",
+      " At the top",
+      " a",
+      " b",
+    ]);
+    expect(compact(restoreDiff(update, { private: true, exposes: true, card_count: 3 }, label)))
+      .toEqual(["-Private: yes", "+Private: no", " Cards: 3"]);
+  });
+
+  it("says so in the question and in a group's list", () => {
+    expect(confirmationText(move, { exposes: true })).toContain(
+      "agents (MCP clients and Reporters) will be able to read it again",
+    );
+    expect(confirmationText(update, { exposes: true, card_count: 1 })).toContain(
+      "agents (MCP clients and Reporters) will be able to read it and its 1 card again",
+    );
+    expect(refusalText({ status: "changed", current: { exposes: true } })).toBe(
+      "agents could read it again",
+    );
+  });
+});
+
 describe("diffLines", () => {
   const diff = (a: string, b: string) => compact(diffLines([...a], [...b])).join("");
 
@@ -178,5 +219,11 @@ describe("refusalText", () => {
   it("explains every outcome but success", () => {
     expect(refusalText({ status: "restored", placed_at_end: false })).toBeNull();
     expect(refusalText({ status: "locked" })).toBe("being edited or streamed");
+    expect(refusalText({ status: "changed", current: { content: "x" } })).toBe("changed since");
+    const deleted = { deleted: true, deleted_at: "2026-01-01T00:00:00Z" };
+    expect(refusalText({ status: "changed", current: deleted })).toBe("deleted again since");
+    expect(confirmationText(makeChange("x", { op: "delete_card" }), deleted)).toContain(
+      "deleted again on",
+    );
   });
 });

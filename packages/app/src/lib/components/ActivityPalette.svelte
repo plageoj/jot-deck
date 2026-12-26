@@ -4,6 +4,7 @@
     authorName,
     changeTarget,
     changeVerb,
+    confirmationText,
     groupChanges,
     recordedDiff,
     refusalText,
@@ -299,8 +300,8 @@
       {@render action(item, "Restore all")}
     {:else}
       <p class="muted">
-        Restores all {changes.length} changes, newest first. Items changed since are skipped and listed
-        here.
+        Restores all {changes.length} changes, newest first. Changes that need a closer look are
+        skipped and listed here.
       </p>
       {@render action(item, "Restore all")}
     {/if}
@@ -311,7 +312,12 @@
     <p class="muted">{nameOf(change)} · {localTime(change.created_at)}</p>
     {#if outcome?.status === "changed"}
       <p class="notice" role="alert">
-        {askedAgain ? "Changed again just now." : "Changed since this write."} Restoring replaces the current value as shown:
+        {#if askedAgain}
+          Changed again just now.
+        {:else if !outcome.current.exposes && !outcome.current.deleted}
+          Changed since this write.
+        {/if}
+        {confirmationText(change, outcome.current)}
       </p>
       {@render diff(restoreDiff(change, outcome.current, label))}
       {@render action(item, "Restore anyway")}

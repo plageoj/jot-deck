@@ -135,6 +135,24 @@ describe("ActivityPalette", () => {
     await waitFor(() => expect(pane()).toContain("Restored."));
   });
 
+  it("asks before letting agents read a card again, although nothing changed since", async () => {
+    const current = { column_id: "secret", after_card_id: null, exposes: true, content: "mine" };
+    const onRestore = vi.fn(async () => report({ a: { status: "changed", current } }));
+    const move = {
+      op: "move_card",
+      before: { column_id: "col", after_card_id: null },
+      after: { column_id: "secret", after_card_id: null },
+    };
+    const { rows, press, pane } = setup({ ...single, changes: [patch("a", 1, move)] }, onRestore);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    await press("Enter");
+    await waitFor(() => expect(pane()).toContain("will be able to read it again"));
+    expect(pane()).not.toContain("Changed since this write");
+    expect(pane()).toContain("mine");
+    await press("Enter");
+    expect(onRestore).toHaveBeenLastCalledWith(["a"], current);
+  });
+
   it("reports a refusal and a failed restore in the pane", async () => {
     const onRestore = vi.fn(async () => report({ a: { status: "in_trash" } }));
     const { rows, press, pane } = setup(single, onRestore);
@@ -160,7 +178,10 @@ describe("ActivityPalette", () => {
     const buttons = container.querySelectorAll(".palette-item-button");
     await fireEvent.mouseEnter(buttons[1]);
     expect(container.querySelector(".palette-item.selected")?.textContent).toContain("2 changes");
+    // A real click focuses the button first.
+    (buttons[2] as HTMLElement).focus();
     await fireEvent.click(buttons[2]);
+    expect(document.activeElement).toBe(container.querySelector(".palette-input"));
     expect(container.querySelector(".palette-item.selected")?.textContent).toContain("Card A");
     expect(onRestore).not.toHaveBeenCalled();
 

@@ -143,7 +143,8 @@ export interface ActivityPage {
 /** What became of one change; see `RestoreOutcome` in crates/core/repository/restore.rs. */
 export type RestoreOutcome =
   | { status: "restored"; placed_at_end: boolean }
-  /** Edited since. Pass `current` back as the confirmation to restore anyway. */
+  /** Edited since, or (`current.exposes`) agents could read it again. Pass
+   * `current` back as the confirmation to restore anyway. */
   | { status: "changed"; current: ChangeValue }
   | { status: "already_restored" | "locked" | "in_trash" | "column_in_trash" | "unavailable" };
 

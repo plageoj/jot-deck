@@ -210,14 +210,20 @@ pub(crate) fn record(
     Ok(())
 }
 
-const SELECT: &str = "SELECT id, deck_id, target_kind, target_id, op, before, after,
-        author_source, author_id, author_label, created_at
-    FROM change_history";
+/// Rows matching `filter`. 未知の op（新しいバージョンが書いた行）は、`LIMIT` の
+/// 件数に数えないよう SQL の中で除く。
+fn select(filter: &str) -> String {
+    let ops = ChangeOp::ALL.map(|op| format!("'{}'", op.as_str())).join(", ");
+    format!(
+        "SELECT id, deck_id, target_kind, target_id, op, before, after,
+            author_source, author_id, author_label, created_at
+         FROM change_history WHERE op IN ({ops}) AND {filter}"
+    )
+}
 
 fn row_to_record(row: &rusqlite::Row) -> rusqlite::Result<Option<ChangeRecord>> {
     let json = |s: Option<String>| s.and_then(|s| serde_json::from_str(&s).ok());
     let op: String = row.get(4)?;
-    // 未知の op（新しいバージョンが書いた行）は読み飛ばす。
     let Some(op) = ChangeOp::parse(&op) else {
         return Ok(None);
     };
@@ -264,7 +270,7 @@ fn collect(
 pub fn list_by_deck(conn: &Connection, deck_id: &str, limit: usize) -> Result<Vec<ChangeRecord>> {
     collect(
         conn,
-        &format!("{SELECT} WHERE deck_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2"),
+        &select("deck_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2"),
         params![deck_id, limit as i64],
     )
 }
@@ -273,14 +279,14 @@ pub fn list_by_deck(conn: &Connection, deck_id: &str, limit: usize) -> Result<Ve
 pub fn list_by_target(conn: &Connection, target_id: &str) -> Result<Vec<ChangeRecord>> {
     collect(
         conn,
-        &format!("{SELECT} WHERE target_id = ?1 ORDER BY created_at DESC, id DESC"),
+        &select("target_id = ?1 ORDER BY created_at DESC, id DESC"),
         params![target_id],
     )
 }
 
 /// One row by id, or `None` once it has passed the retention period.
 pub(super) fn get(conn: &Connection, id: &str) -> Result<Option<ChangeRecord>> {
-    Ok(collect(conn, &format!("{SELECT} WHERE id = ?1"), params![id])?.pop())
+    Ok(collect(conn, &select("id = ?1"), params![id])?.pop())
 }
 
 /// What the Activity view lists.
@@ -308,7 +314,7 @@ pub fn activity(
     let mut changes = match card_id {
         Some(card_id) => collect(
             conn,
-            &format!("{SELECT} WHERE target_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2"),
+            &select("target_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2"),
             params![card_id, limit as i64 + 1],
         )?,
         None => list_by_deck(conn, deck_id, limit + 1)?,
@@ -352,7 +358,8 @@ pub fn activity(
 /// Writing into a blank card does not count: a Reporter fills the card it has
 /// just created that way, and no text was lost. This runs on every board load,
 /// so it reads only the newest overwrite per card through the target index;
-/// `rowid` follows insertion order.
+/// `rowid` follows insertion order. SQLite's `trim` removes only spaces unless
+/// told otherwise, so the query lists the characters of Rust's `str::trim`.
 pub fn rewritten_card_ids(conn: &Connection, deck_id: &str) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(REWRITTEN_CARDS)?;
     let ids = stmt
@@ -369,7 +376,9 @@ const REWRITTEN_CARDS: &str = "SELECT c.id
            AND c.content = (
              SELECT CASE
                  WHEN NOT json_valid(h.before) OR NOT json_valid(h.after) THEN NULL
-                 WHEN trim(json_extract(h.before, '$.content'), char(9, 10, 13, 32)) = '' THEN NULL
+                 WHEN trim(json_extract(h.before, '$.content'), char(
+                     9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,
+                     8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288)) = '' THEN NULL
                  ELSE json_extract(h.after, '$.content')
                END
              FROM change_history h
@@ -499,6 +508,10 @@ mod tests {
         assert!(marked().is_empty(), "adding a card is not a rewrite");
         patch(&blank.id, "first text");
         assert!(marked().is_empty(), "no text was lost");
+        let spaces: String = (char::MIN..=char::MAX).filter(|c| c.is_whitespace()).collect();
+        let blank = append(&spaces);
+        patch(&blank.id, "first text");
+        assert!(marked().is_empty(), "blank means the same as in Rust");
 
         patch(&a.id, "a2");
         assert_eq!(marked(), vec![a.id.clone()]);
@@ -542,6 +555,19 @@ mod tests {
         )
         .unwrap();
         assert!(list_by_deck(&conn, &d, 10).unwrap().is_empty());
+
+        // An older row this version knows: the unknown one takes no place in the page.
+        conn.execute(
+            "INSERT INTO change_history (id, deck_id, target_kind, target_id, op, author_source, author_id, created_at)
+             VALUES ('w', ?1, 'card', 'c', 'patch_card', 'mcp', 'conn', '2026-01-01T00:00:00Z')",
+            params![d],
+        )
+        .unwrap();
+        for card_id in [None, Some("c")] {
+            let page = activity(&conn, &d, card_id, 1).unwrap();
+            let ids: Vec<_> = page.changes.iter().map(|c| c.id.as_str()).collect();
+            assert_eq!((ids, page.has_more), (vec!["w"], false));
+        }
 
         deck::delete(&conn, &d).unwrap();
         let left: i64 = conn

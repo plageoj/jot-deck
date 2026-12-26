@@ -4,8 +4,8 @@ import { waitForAppLoad } from "./e2e-helpers";
 // The Activity view only has content in the desktop app, so this fakes the
 // Tauri commands it needs. What a restore does to the database is covered by
 // the tests in crates/core/repository/restore.rs.
-async function fakeDesktop(page: Page, { agentText = "Agent's text", userText = "My own later edit", restoreMs = 0 } = {}) {
-  await page.addInitScript(({ agentText, userText, restoreMs }) => {
+async function fakeDesktop(page: Page, { agentText = "Agent's text", userText = "My own later edit", restoreMs = 0, addedCard = false } = {}) {
+  await page.addInitScript(({ agentText, userText, restoreMs, addedCard }) => {
     const now = "2026-01-01T00:00:00Z";
     const deck = { id: "d", name: "Work", sort_order: "created_desc", created_at: now, updated_at: now };
     const column = {
@@ -29,10 +29,22 @@ async function fakeDesktop(page: Page, { agentText = "Agent's text", userText = 
       change("change-a", "a", "Plan\n- ship on Monday\n- tell the team", cards[0].content),
       change("change-b", "b", "Original text", agentText),
     ];
+    if (addedCard) {
+      // Restoring the only change removes the last card.
+      cards.push(card("c", "Added by the agent", 2));
+      changes.splice(0, changes.length, {
+        ...change("change-c", "c", "", "Added by the agent"),
+        op: "append_card",
+      });
+    }
     type RestoreArgs = { changeIds: string[]; confirmed?: object };
     const restore = async ({ changeIds, confirmed }: RestoreArgs) => {
       await new Promise((resolve) => setTimeout(resolve, restoreMs));
       const results = changeIds.map((change_id) => {
+        if (change_id === "change-c") {
+          cards.pop();
+          return { change_id, status: "restored", placed_at_end: false };
+        }
         const target = change_id === "change-a" ? cards[0] : cards[1];
         const { before, after } = changes.find((c) => c.id === change_id)!;
         if (target.content !== after.content && !confirmed) {
@@ -71,7 +83,7 @@ async function fakeDesktop(page: Page, { agentText = "Agent's text", userText = 
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       },
     });
-  }, { agentText, userText, restoreMs });
+  }, { agentText, userText, restoreMs, addedCard });
 }
 
 test.describe("Activity", () => {
@@ -156,6 +168,27 @@ test.describe("Activity", () => {
     await expect(dialog.locator(".palette-detail")).toContainText("Restored 1 of 2.");
     await expect(page.getByText("Restoring…")).toHaveCount(0);
     await expect(dialog.locator(".palette-input")).toBeFocused();
+  });
+
+  test("keeps the focus on a card when a restore ends after the view was closed", async ({ page }) => {
+    await fakeDesktop(page, { restoreMs: 1000, addedCard: true });
+    await waitForAppLoad(page);
+    await expect(page.locator(".card")).toHaveCount(3);
+    await page.keyboard.press("j");
+    await page.keyboard.press("j");
+    await page.keyboard.press("j");
+    await expect(page.locator(".card").nth(2)).toHaveClass(/focused/);
+
+    await page.keyboard.press("Shift+T");
+    const dialog = page.getByRole("dialog", { name: "Activity" });
+    await expect(dialog.locator(".palette-item")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator(".card")).toHaveCount(3);
+
+    await expect(page.locator(".card")).toHaveCount(2);
+    await expect(page.locator(".card").nth(1)).toHaveClass(/focused/);
   });
 
   test("t lists only the focused card's history", async ({ page }) => {

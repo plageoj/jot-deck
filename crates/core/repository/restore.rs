@@ -7,6 +7,11 @@
 //! - The current value must equal the recorded `after` value. Otherwise someone
 //!   changed it since, and the caller has to show the current value and pass it
 //!   back as `confirmed` — so a value nobody has seen is never overwritten.
+//! - A restore that would let agents read something they cannot read now (a card
+//!   leaving a private column, a column that stops being private) always needs
+//!   that confirmation, and it covers only what was there when it was shown.
+//! - A deletion is undone without asking only while the card is in the trash
+//!   because of that very deletion.
 //! - A card someone holds a live lock on keeps its content and is not deleted
 //!   (002). Moves leave the content alone and stay allowed.
 //!
@@ -17,8 +22,8 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use chrono::Utc;
-use rusqlite::Connection;
+use chrono::{DateTime, Utc};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -53,6 +58,10 @@ pub enum RestoreStep {
     },
     DeleteCard {
         card_id: String,
+        /// When the card had been deleted before the restore this step undoes.
+        /// Kept, so that the recorded deletion is still recognized as the one
+        /// the card is in the trash for.
+        deleted_at: Option<DateTime<Utc>>,
     },
     RestoreCard {
         card_id: String,
@@ -85,8 +94,9 @@ pub enum RestoreOutcome {
     },
     /// The target already has the value from before the change.
     AlreadyRestored,
-    /// The value differs from what the change left. Passing `current` back as
-    /// `confirmed` restores it anyway.
+    /// The value differs from what the change left, or restoring would let agents
+    /// read what they cannot read now (`current` then has `exposes: true`).
+    /// Passing `current` back as `confirmed` restores it anyway.
     Changed { current: Value },
     /// Someone is editing or streaming the card (or a card in the column).
     Locked,
@@ -223,7 +233,7 @@ fn plan(conn: &Connection, record: &ChangeRecord, confirmed: Option<&Value>) -> 
         ChangeOp::AppendCard => plan_append(conn, record, confirmed),
         ChangeOp::PatchCard | ChangeOp::StreamCard => plan_content(conn, record, confirmed),
         ChangeOp::MoveCard => plan_card_move(conn, record, confirmed),
-        ChangeOp::DeleteCard => plan_card_deletion(conn, record),
+        ChangeOp::DeleteCard => plan_card_deletion(conn, record, confirmed),
         ChangeOp::CreateColumn => plan_column_creation(conn, record, confirmed),
         ChangeOp::UpdateColumn => plan_column_update(conn, record, confirmed),
         ChangeOp::MoveColumn => plan_column_move(conn, record, confirmed),
@@ -268,7 +278,10 @@ fn plan_append(
     let locked = card::has_live_lock(&card, Utc::now());
     Ok(match refusal(&current, None, after, confirmed, locked) {
         Some(outcome) => Err(outcome),
-        None => Ok(RestoreStep::DeleteCard { card_id: card.id }),
+        None => Ok(RestoreStep::DeleteCard {
+            card_id: card.id,
+            deleted_at: None,
+        }),
     })
 }
 
@@ -314,11 +327,19 @@ fn plan_card_move(
         Ok(card) => card,
         Err(outcome) => return Ok(Err(outcome)),
     };
-    let current = write::card_placement(conn, &card.id)?;
+    let mut current = write::card_placement(conn, &card.id)?;
+    let target = live_column(conn, &to.column_id)?;
+    if target.as_ref().is_ok_and(|column| !column.private)
+        && column::get_by_id(conn, &card.column_id)?.private
+    {
+        // Never equal to `after`, so this asks, and asks again for another text.
+        current["exposes"] = json!(true);
+        current["content"] = json!(card.content);
+    }
     if let Some(outcome) = refusal(&current, Some(before), after, confirmed, false) {
         return Ok(Err(outcome));
     }
-    Ok(match live_column(conn, &to.column_id)? {
+    Ok(match target {
         Err(RestoreOutcome::InTrash) => Err(RestoreOutcome::ColumnInTrash),
         Err(outcome) => Err(outcome),
         Ok(_) => Ok(RestoreStep::PlaceCard {
@@ -328,18 +349,31 @@ fn plan_card_move(
     })
 }
 
-fn plan_card_deletion(conn: &Connection, record: &ChangeRecord) -> Result<Plan> {
+/// The user may have brought the card back and deleted it again, which is a later
+/// decision than the recorded one. The row is written right after the deletion in
+/// the same transaction, so any other deletion the card can be in the trash for
+/// is newer than the row.
+fn plan_card_deletion(
+    conn: &Connection,
+    record: &ChangeRecord,
+    confirmed: Option<&Value>,
+) -> Result<Plan> {
     let Some(card) = find_card(conn, &record.target_id)? else {
         return Ok(Err(RestoreOutcome::Unavailable));
     };
-    if card.deleted_at.is_none() {
+    let Some(deleted_at) = card.deleted_at else {
         return Ok(Err(RestoreOutcome::AlreadyRestored));
+    };
+    match live_column(conn, &card.column_id)? {
+        Err(RestoreOutcome::InTrash) => return Ok(Err(RestoreOutcome::ColumnInTrash)),
+        Err(outcome) => return Ok(Err(outcome)),
+        Ok(_) => {}
     }
-    Ok(match live_column(conn, &card.column_id)? {
-        Err(RestoreOutcome::InTrash) => Err(RestoreOutcome::ColumnInTrash),
-        Err(outcome) => Err(outcome),
-        Ok(_) => Ok(RestoreStep::RestoreCard { card_id: card.id }),
-    })
+    let current = json!({ "deleted": true, "deleted_at": deleted_at.to_rfc3339() });
+    if deleted_at > record.created_at && Some(&current) != confirmed {
+        return Ok(Err(RestoreOutcome::Changed { current }));
+    }
+    Ok(Ok(RestoreStep::RestoreCard { card_id: card.id }))
 }
 
 /// Undoing a column's creation deletes the column with its cards, so a column
@@ -398,10 +432,19 @@ fn plan_column_update(
             .collect()
     };
     let attrs = touched(before);
-    let current = match write::column_attrs(&column) {
+    let mut current = match write::column_attrs(&column) {
         Value::Object(current) => Value::Object(touched(&current)),
         other => other,
     };
+    if column.private && attrs.get("private") == Some(&json!(false)) {
+        // Never equal to `after`, so this asks. The digests tie the confirmation
+        // to everything that would become readable.
+        let cards = card::get_by_column_id(conn, &column.id)?;
+        current["exposes"] = json!(true);
+        current["card_count"] = json!(cards.len());
+        current["cards_digest"] = json!(cards_digest(&cards));
+        current["attrs_digest"] = json!(digest(&(&column.name, &column.description)));
+    }
     let outcome = refusal(
         &current,
         Some(&Value::Object(attrs.clone())),
@@ -488,14 +531,25 @@ fn run_step(conn: &Connection, step: &RestoreStep) -> Result<StepOutcome> {
             )
         }
         RestoreStep::PlaceCard { card_id, to } => place_card(conn, card_id, to),
-        RestoreStep::DeleteCard { card_id } => {
+        RestoreStep::DeleteCard {
+            card_id,
+            deleted_at,
+        } => {
             if find_card(conn, card_id)?.is_none() {
                 return Ok(StepOutcome::Stale);
             }
             Ok(match card::soft_delete_unless_locked(conn, card_id)? {
-                DeleteOutcome::Deleted => StepOutcome::done(RestoreStep::RestoreCard {
-                    card_id: card_id.clone(),
-                }),
+                DeleteOutcome::Deleted => {
+                    if let Some(deleted_at) = deleted_at {
+                        conn.execute(
+                            "UPDATE cards SET deleted_at = ?1 WHERE id = ?2",
+                            params![deleted_at.to_rfc3339(), card_id],
+                        )?;
+                    }
+                    StepOutcome::done(RestoreStep::RestoreCard {
+                        card_id: card_id.clone(),
+                    })
+                }
                 DeleteOutcome::Locked => StepOutcome::Locked,
                 DeleteOutcome::AlreadyDeleted => StepOutcome::Stale,
             })
@@ -510,6 +564,7 @@ fn run_step(conn: &Connection, step: &RestoreStep) -> Result<StepOutcome> {
             card::restore(conn, card_id)?;
             Ok(StepOutcome::done(RestoreStep::DeleteCard {
                 card_id: card_id.clone(),
+                deleted_at: card.deleted_at,
             }))
         }
         RestoreStep::SetColumnAttrs { column_id, attrs } => {
@@ -643,13 +698,17 @@ fn anchor(placement: &Value, key: &str) -> Option<String> {
     placement.get(key).and_then(Value::as_str).map(String::from)
 }
 
-/// Changes whenever a card is added, removed or edited. Compared only within one
-/// run of the app, so a hash that is stable per build is enough.
+/// Changes whenever a card is added, removed or edited.
 fn cards_digest(cards: &[Card]) -> String {
+    let texts: Vec<_> = cards.iter().map(|card| (&card.id, &card.content)).collect();
+    digest(&texts)
+}
+
+/// Compared only within one run of the app, so a hash that is stable per build
+/// is enough.
+fn digest(value: &impl Hash) -> String {
     let mut hasher = DefaultHasher::new();
-    for card in cards {
-        (&card.id, &card.content).hash(&mut hasher);
-    }
+    value.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
@@ -1154,6 +1213,123 @@ mod tests {
         assert_eq!(f.restore_last(None).0, RestoreOutcome::InTrash);
     }
 
+    fn set_private(f: &Fixture, col: &str, private: bool) {
+        column::update(&f.conn, col, None, None, Some(private)).unwrap();
+    }
+
+    #[test]
+    fn moving_a_card_out_of_a_private_column_needs_a_confirmation_of_its_text() {
+        let f = setup();
+        let side = new_column(&f.conn, &f.deck, "Side");
+        f.move_after(&f.cards[0], &side, None);
+        set_private(&f, &side, true);
+
+        // The placement is still what the agent left, yet a group skips it.
+        let report = f.restore_all();
+        let RestoreOutcome::Changed { current } = report.results[0].outcome.clone() else {
+            panic!("expected a confirmation");
+        };
+        assert!(report.undo.is_empty());
+        assert_eq!(
+            current,
+            json!({ "column_id": side, "after_card_id": null, "exposes": true, "content": "a" })
+        );
+
+        card::update_content(&f.conn, &f.cards[0], "secret").unwrap();
+        let RestoreOutcome::Changed { current } = f.restore_last(Some(&current)).0 else {
+            panic!("another text needs a new confirmation");
+        };
+        assert_eq!(current["content"], "secret");
+        assert_eq!(f.contents(&f.col), ["b", "c"]);
+
+        assert_eq!(f.restore_last(Some(&current)).0, RESTORED);
+        assert_eq!(f.contents(&f.col), ["secret", "b", "c"]);
+    }
+
+    #[test]
+    fn a_move_that_exposes_nothing_is_restored_directly() {
+        for (from_private, to_private) in [(true, true), (false, true)] {
+            let f = setup();
+            let side = new_column(&f.conn, &f.deck, "Side");
+            f.move_after(&f.cards[0], &side, None);
+            set_private(&f, &side, from_private);
+            set_private(&f, &f.col, to_private);
+            assert_eq!(f.restore_last(None).0, RESTORED);
+        }
+        // Nothing to expose while the former column is in the trash.
+        let f = setup();
+        let side = new_column(&f.conn, &f.deck, "Side");
+        f.move_after(&f.cards[0], &side, None);
+        set_private(&f, &side, true);
+        column::soft_delete(&f.conn, &f.col).unwrap();
+        assert_eq!(f.restore_last(None).0, RestoreOutcome::ColumnInTrash);
+    }
+
+    #[test]
+    fn clearing_the_private_flag_needs_a_confirmation_of_the_columns_contents() {
+        let f = setup();
+        let name = Some("Renamed");
+        write::update_column(
+            &f.conn, &f.deck, &f.col, name, None, Some(true), &sc(), &au(),
+        )
+        .unwrap();
+        let ask = |confirmed: Option<&Value>| match f.restore_last(confirmed).0 {
+            RestoreOutcome::Changed { current } => current,
+            other => panic!("expected a confirmation, got {other:?}"),
+        };
+
+        assert!(f.restore_all().undo.is_empty(), "a group skips it");
+        let first = ask(None);
+        assert_eq!(first["exposes"], true);
+        assert_eq!(first["card_count"], 3);
+
+        card::update_content(&f.conn, &f.cards[0], "secret").unwrap();
+        let second = ask(Some(&first));
+        // The change did not touch the description, but it becomes readable too.
+        column::update(&f.conn, &f.col, None, Some(Some("secret")), None).unwrap();
+        let third = ask(Some(&second));
+        assert!(column::get_by_id(&f.conn, &f.col).unwrap().private);
+
+        assert_eq!(f.restore_last(Some(&third)).0, RESTORED);
+        let column = column::get_by_id(&f.conn, &f.col).unwrap();
+        assert_eq!((column.name.as_str(), column.private), ("Main", false));
+    }
+
+    #[test]
+    fn a_later_deletion_is_not_undone_by_the_older_entry_without_asking() {
+        let f = setup();
+        let card = &f.cards[0];
+        f.delete(card);
+        card::restore(&f.conn, card).unwrap();
+        card::soft_delete(&f.conn, card).unwrap();
+
+        assert!(f.restore_all().undo.is_empty(), "a group skips it");
+        let RestoreOutcome::Changed { current } = f.restore_last(None).0 else {
+            panic!("expected a confirmation");
+        };
+        // Deleted once more between asking and confirming.
+        card::restore(&f.conn, card).unwrap();
+        card::soft_delete(&f.conn, card).unwrap();
+        let RestoreOutcome::Changed { current } = f.restore_last(Some(&current)).0 else {
+            panic!("another deletion needs a new confirmation");
+        };
+        assert_eq!(f.restore_last(Some(&current)).0, RESTORED);
+        assert_eq!(f.contents(&f.col).len(), 3);
+    }
+
+    #[test]
+    fn an_undone_restore_of_a_deletion_can_be_repeated_without_asking() {
+        let f = setup();
+        f.delete(&f.cards[0]);
+        let deleted_at = card::get_by_id(&f.conn, &f.cards[0]).unwrap().deleted_at;
+        let (outcome, undo) = f.restore_last(None);
+        assert_eq!(outcome, RESTORED);
+        f.apply(&undo);
+        let card = card::get_by_id(&f.conn, &f.cards[0]).unwrap();
+        assert_eq!(card.deleted_at, deleted_at);
+        assert_eq!(f.restore_last(None).0, RESTORED);
+    }
+
     #[test]
     fn undo_keeps_content_changed_since_and_applies_the_rest() {
         let f = setup();
@@ -1207,6 +1383,7 @@ mod tests {
             },
             RestoreStep::DeleteCard {
                 card_id: gone.clone(),
+                deleted_at: None,
             },
             RestoreStep::RestoreCard {
                 card_id: gone.clone(),

@@ -187,7 +187,12 @@
                 class="palette-item-button"
                 class:danger={item.danger}
                 tabindex="-1"
-                onclick={() => (detail ? (selectedIndex = index) : onSelect(item))}
+                onclick={() => {
+                  if (!detail) return onSelect(item);
+                  selectedIndex = index;
+                  // Enter is meant for the selected item, not for this button.
+                  focusInput();
+                }}
                 onmouseenter={() => {
                   // With a pane, crossing other rows on the way to it keeps the selection.
                   if (!detail) selectedIndex = index;

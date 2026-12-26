@@ -625,10 +625,12 @@
     load={(limit) => data.listActivity(focus.activityCardId, limit)}
     listReporters={() => data.listReporters()}
     boardLabel={(id) => data.boardLabel(id)}
-    onRestore={(changeIds, confirmed) => data.restoreChanges(changeIds, confirmed)}
+    onRestore={(changeIds, confirmed) =>
+      // Restoring may remove the focused column or card, also after the palette
+      // was closed while it was running.
+      data.restoreChanges(changeIds, confirmed).finally(() => focus.clampToCurrentDeck())}
     onClose={() => {
       focus.closePalette();
-      // Restoring may have removed the focused column or card.
       focus.clampToCurrentDeck();
     }}
   />
