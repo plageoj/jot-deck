@@ -14,6 +14,8 @@
     onDelete: (deck: Deck) => void;
     /** Build a paste-ready mcpServers config snippet; null when unavailable. */
     getMcpConfig?: () => Promise<string | null>;
+    /** Open the picker that limits the config's writes to chosen columns. */
+    onLimitMcpColumns: () => void;
     onClose: () => void;
   }
 
@@ -27,6 +29,7 @@
     onRename,
     onDelete,
     getMcpConfig,
+    onLimitMcpColumns,
     onClose,
   }: Props = $props();
 
@@ -79,6 +82,7 @@
     | { kind: "select"; deck: Deck }
     | { kind: "rename"; deck: Deck }
     | { kind: "delete"; deck: Deck }
+    | { kind: "limitMcpColumns" }
     | { kind: "new" };
 
   type DeckPaletteItem = PaletteItem & { action: DeckAction };
@@ -101,6 +105,15 @@
         icon: "pencil",
         action: { kind: "rename", deck: currentDeck },
       });
+      if (desktop) {
+        list.push({
+          id: "__mcp_columns",
+          label: "Copy MCP config limited to columns...",
+          section: "Actions",
+          icon: "copy",
+          action: { kind: "limitMcpColumns" },
+        });
+      }
       if (decks.length > 1) {
         list.push({
           id: "__delete",
@@ -135,6 +148,9 @@
         break;
       case "delete":
         onDelete(action.deck);
+        break;
+      case "limitMcpColumns":
+        onLimitMcpColumns();
         break;
       case "new":
         onNew();

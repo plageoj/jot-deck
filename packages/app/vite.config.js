@@ -35,6 +35,12 @@ export default defineConfig(async () => ({
     },
   },
 
+  // Recommended by the package: it finds its .wasm file relative to its own
+  // module, so serve it as published instead of pre-bundled.
+  optimizeDeps: {
+    exclude: ["@sqlite.org/sqlite-wasm"],
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

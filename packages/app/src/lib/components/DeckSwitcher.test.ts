@@ -23,6 +23,8 @@ const DECK: Deck = {
 };
 
 function renderSwitcher(getMcpConfig: () => Promise<string | null> = async () => "{}") {
+  const onLimitMcpColumns = vi.fn();
+  const onRename = vi.fn();
   render(DeckSwitcher, {
     props: {
       currentDeck: DECK,
@@ -31,13 +33,38 @@ function renderSwitcher(getMcpConfig: () => Promise<string | null> = async () =>
       cardCount: 5,
       onSelect: vi.fn(),
       onNew: vi.fn(),
-      onRename: vi.fn(),
+      onRename,
       onDelete: vi.fn(),
       getMcpConfig,
+      onLimitMcpColumns,
       onClose: vi.fn(),
     },
   });
+  return { onLimitMcpColumns, onRename };
 }
+
+describe("DeckSwitcher Enter key", () => {
+  beforeEach(() => {
+    mockEnv.tauri = true;
+  });
+
+  it("is left to a focused copy button instead of running the selected item", async () => {
+    const { onRename } = renderSwitcher();
+    await fireEvent.input(screen.getByRole("textbox"), { target: { value: "rename" } });
+    const button = screen.getByRole("button", { name: "Copy MCP server config" });
+    // fireEvent returns false when the default action (the button's click) was prevented.
+    expect(await fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it("runs the selected item from the search input", async () => {
+    const { onRename } = renderSwitcher();
+    const input = screen.getByRole("textbox");
+    await fireEvent.input(input, { target: { value: "rename" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("DeckSwitcher copy actions", () => {
   let writeText: ReturnType<typeof vi.fn>;
@@ -89,11 +116,21 @@ describe("DeckSwitcher MCP actions", () => {
     expect(screen.getByText("Deck id")).toBeTruthy();
   });
 
-  it("hides both copies in a browser, where no MCP bridge can reach the deck", () => {
+  it("opens the column picker from the keyboard", async () => {
+    mockEnv.tauri = true;
+    const { onLimitMcpColumns } = renderSwitcher();
+    const input = screen.getByPlaceholderText("Switch to deck...");
+    await fireEvent.input(input, { target: { value: "mcp" } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(onLimitMcpColumns).toHaveBeenCalledOnce();
+  });
+
+  it("hides every MCP action in a browser, where no MCP bridge can reach the deck", () => {
     mockEnv.tauri = false;
     renderSwitcher();
     expect(screen.queryByRole("button", { name: "Copy MCP server config" })).toBeNull();
     expect(screen.queryByText("Deck id")).toBeNull();
+    expect(screen.queryByText("Copy MCP config limited to columns...")).toBeNull();
     expect(screen.getByText("Getting Started", { selector: ".current-name" })).toBeTruthy();
   });
 });

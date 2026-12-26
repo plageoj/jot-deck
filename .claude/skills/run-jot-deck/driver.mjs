@@ -6,7 +6,7 @@
  *
  * Jot Deck is a Tauri desktop app, but its frontend detects the absence of
  * `__TAURI_INTERNALS__` and falls back to an in-browser WASM SQLite backend
- * (packages/app/src/lib/db/wasm-backend.ts). That means the whole UI runs in a plain
+ * (packages/app/src/lib/db/web-backend.ts). That means the whole UI runs in a plain
  * browser with no Rust/Tauri/webkit2gtk toolchain — which is the layer almost
  * every PR here touches (keybindings, palettes, focus, cards).
  *

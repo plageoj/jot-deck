@@ -7,7 +7,8 @@ description: Run, launch, build, drive, or screenshot the Jot Deck app. Use when
 
 Jot Deck is a Tauri v2 desktop app (Rust backend + Svelte 5 / SvelteKit frontend).
 Its frontend detects the absence of `__TAURI_INTERNALS__` and **falls back to an
-in-browser WASM SQLite backend** (`packages/app/src/lib/db/wasm-backend.ts`), so the entire UI
+in-browser WASM SQLite backend** (`packages/app/src/lib/db/web-backend.ts`, which
+talks to SQLite in a Web Worker), so the entire UI
 runs in a plain browser — **no Rust / Tauri / webkit2gtk toolchain needed**. That
 browser path is the layer nearly every PR here touches (keybindings, palettes,
 focus, cards), and it's what this skill drives.
@@ -40,8 +41,8 @@ This skill drives the **frontend through the WASM SQLite backend**, which is a
 - No system packages needed for the browser path — headless Chromium is fetched
   by Playwright into its cache (`~/.cache/ms-playwright` on Linux,
   `%LOCALAPPDATA%\ms-playwright` on Windows).
-- The sql.js WASM binary is served by Vite from the installed `sql.js` package
-  (no CDN fetch at runtime).
+- The SQLite WASM binary is served by Vite from the installed
+  `@sqlite.org/sqlite-wasm` package (no CDN fetch at runtime).
 
 ## Build / setup
 
@@ -135,7 +136,7 @@ exercised by this skill; the browser path above covers all frontend work.
 ## Test / check
 
 ```bash
-pnpm --filter app test:run    # vitest — 27 files / 533 tests passing at time of writing (~35s)
+pnpm --filter app test:run    # vitest — 45 files / 752 tests passing at time of writing (~35s)
 pnpm --filter app check       # svelte-check — 0 errors, 0 warnings expected
 ```
 
@@ -164,11 +165,9 @@ pnpm --filter app check       # svelte-check — 0 errors, 0 warnings expected
   `chromium_headless_shell` fallback build on unofficially-supported Linux
   (Ubuntu 24.04 here) flakily fails default captures with "Unable to capture
   screenshot". The driver's `shoot()` uses a fixed clip + a short retry loop.
-- **The WASM binary must match the installed `sql.js` JS glue.**
-  `wasm-backend.ts` imports `sql.js/dist/sql-wasm-browser.wasm?url`, so both
-  come from `node_modules`. A blank app with
-  `LinkError: … function import requires a callable` in `[page:error]` means
-  they diverged — rerun `pnpm install`.
+- **SQLite runs in a Web Worker** (`db-worker.ts`), so its state is not reachable
+  from `page.evaluate`. If the Worker script cannot load, the page throws
+  `Failed to start the database worker`.
 - **First `pnpm dev` after a dependency change is slow** (~20s: "Re-optimizing
   dependencies because vite config has changed"). Wait for `Local:
   http://localhost:1420/` in its output before running the driver.

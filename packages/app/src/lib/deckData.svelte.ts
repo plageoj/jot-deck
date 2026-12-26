@@ -473,11 +473,12 @@ export class DeckData {
     }
   }
 
-  /** Build a paste-ready mcpServers config snippet.
+  /** Build a paste-ready mcpServers config snippet, optionally limiting writes
+   * to `writeColumnIds`.
    * Returns null when unavailable (browser backend). */
-  async generateMcpConfig(): Promise<string | null> {
+  async generateMcpConfig(writeColumnIds?: string[]): Promise<string | null> {
     try {
-      return await this.db.generateMcpConfig();
+      return await this.db.generateMcpConfig(writeColumnIds);
     } catch (e) {
       this.error = `Failed to generate MCP config: ${e}`;
       return null;

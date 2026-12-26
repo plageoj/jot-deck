@@ -11,6 +11,7 @@
     ErrorBanner,
     KeybindingCheatsheet,
     KeybindingsDialog,
+    McpColumnsDialog,
     RenameDialog,
     ReportersDialog,
     SettingsDialog,
@@ -288,6 +289,7 @@
   // An empty deck resolves keys in column focus only (see handleNoColumnsKey).
   const renameDeckShortcut = $derived(settingsStore.shortcutLabel("renameDeck", ["column"]));
   let deletingDeck = $state<Deck | null>(null);
+  let pickingMcpColumns = $state(false);
   // In-place column rename. The draft lives here so starting another edit can
   // commit it, the way a card editor saves before another one opens.
   let columnRename = $state<ColumnRename | null>(null);
@@ -580,6 +582,10 @@
       handleDeleteDeck(deck);
     }}
     getMcpConfig={() => data.generateMcpConfig()}
+    onLimitMcpColumns={() => {
+      focus.closePalette();
+      pickingMcpColumns = true;
+    }}
     onClose={() => focus.closePalette()}
   />
 {:else if focus.activePalette === "tag"}
@@ -640,6 +646,14 @@
       renamingDeck = null;
     }}
     onClose={() => (renamingDeck = null)}
+  />
+{/if}
+
+{#if pickingMcpColumns}
+  <McpColumnsDialog
+    columns={data.columns}
+    getMcpConfig={(columnIds) => data.generateMcpConfig(columnIds)}
+    onClose={() => (pickingMcpColumns = false)}
   />
 {/if}
 

@@ -878,6 +878,18 @@ describe("ActionDispatcher.handlePaste", () => {
     expect(boardState.createCardCalls).toHaveLength(0);
   });
 
+  it("ignores a paste while a dialog is open", () => {
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    const button = dialog.appendChild(document.createElement("button"));
+    document.body.append(dialog);
+    try {
+      expect(paste("text", button).preventDefault).not.toHaveBeenCalled();
+    } finally {
+      dialog.remove();
+    }
+  });
+
   it("leaves pastes into input fields alone", async () => {
     const event = paste("text", document.createElement("input"));
     await flushPromises();

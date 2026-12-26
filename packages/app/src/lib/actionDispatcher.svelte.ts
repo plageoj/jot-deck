@@ -167,7 +167,9 @@ export class ActionDispatcher {
       data.deckLoadError ||
       !this.boardAvailable ||
       !this.focusedColumn ||
-      this.isEditableTarget(event.target as HTMLElement)
+      this.isEditableTarget(event.target as HTMLElement) ||
+      // Unlike keydown, dialogs don't stop paste events, so check for any open one.
+      document.querySelector("dialog[open]")
     )
       return;
     const text = event.clipboardData?.getData("text/plain") ?? "";
