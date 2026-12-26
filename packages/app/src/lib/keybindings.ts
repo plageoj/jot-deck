@@ -302,6 +302,30 @@ let activeBindings: KeyBinding[] = DEFAULT_KEYBINDINGS;
 let lookupBindings: KeyBinding[] = DEFAULT_KEYBINDINGS;
 
 /**
+ * Take an untouched default out of every mode where the user has a longer
+ * sequence starting with its key. The first exact match fires, so a default
+ * added later on `t` would otherwise make an existing custom `tt` unreachable.
+ */
+function yieldToCustomSequences(resolved: ResolvedBinding[]): void {
+  const custom = resolved
+    .filter((b) => b.customized)
+    .map((b) => ({ modes: b.modes, keys: b.sequence.match(KEY_TOKEN) ?? [] }));
+  for (const binding of resolved) {
+    if (binding.customized) continue;
+    const keys = binding.sequence.match(KEY_TOKEN) ?? [];
+    binding.modes = binding.modes.filter(
+      (mode) =>
+        !custom.some(
+          (c) =>
+            c.modes.includes(mode) &&
+            c.keys.length > keys.length &&
+            keys.every((key, i) => key === c.keys[i]),
+        ),
+    );
+  }
+}
+
+/**
  * Replace the active bindings with defaults + the given overrides + the user's
  * added bindings. Call this whenever the persisted customization changes.
  */
@@ -314,6 +338,7 @@ export function setKeybindingOverrides(
   const resolved = resolveWithSignatures(overrides, additions)
     .map((b) => ({ ...b, modes: b.modes.filter((m) => !isNativeReserved(b.sequence, m)) }))
     .filter((b) => b.modes.length > 0);
+  yieldToCustomSequences(resolved);
   activeBindings = resolved.map(toKeyBinding);
   lookupBindings = [
     ...resolved.filter((b) => b.customized),

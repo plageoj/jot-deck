@@ -379,6 +379,44 @@ describe("getKnownActions", () => {
   });
 });
 
+describe("defaults and longer customized sequences", () => {
+  afterEach(() => setKeybindingOverrides({}));
+
+  const custom = (sequence: string, modes: KeyBinding["modes"] = ["card"]): KeyBinding => ({
+    sequence,
+    action: "undo",
+    modes,
+    description: "Undo",
+  });
+
+  it("drops an untouched default that would fire before the sequence is complete", () => {
+    setKeybindingOverrides({}, [custom("tt")]);
+    expect(findAction("t", "card")).toBeNull();
+    expect(isValidPrefix("t", "card")).toBe(true);
+    expect(findAction("tt", "card")).toBe("undo");
+    expect(shortcutFor("showCardHistory")).toBeNull();
+  });
+
+  it("does so only in the modes of the customized binding", () => {
+    setKeybindingOverrides({}, [custom("Tx")]);
+    expect(findAction("T", "card")).toBeNull();
+    expect(findAction("T", "column")).toBe("showActivity");
+  });
+
+  it("leaves defaults alone when only the name of a key starts the same", () => {
+    setKeybindingOverrides({}, [custom("F5"), custom("ArrowUp")]);
+    for (const b of DEFAULT_KEYBINDINGS.filter((b) => ["F", "A", "t", "T"].includes(b.sequence))) {
+      for (const mode of b.modes) expect(findAction(b.sequence, mode)).toBe(b.action);
+    }
+  });
+
+  it("brings the default back with the customization gone", () => {
+    setKeybindingOverrides({}, [custom("tt")]);
+    setKeybindingOverrides({});
+    expect(findAction("t", "card")).toBe("showCardHistory");
+  });
+});
+
 describe("shortcutFor", () => {
   afterEach(() => setKeybindingOverrides({}));
 
