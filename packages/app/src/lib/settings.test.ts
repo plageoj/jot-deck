@@ -125,6 +125,16 @@ describe("deserializeSettings", () => {
     });
   });
 
+  it("keeps saved tutorial progress and drops malformed fields", () => {
+    const tutorial = { prompted: true, completed: false, lastStep: 4, version: 1 };
+    expect(deserializeSettings(JSON.stringify({ tutorial })).tutorial).toEqual(tutorial);
+    for (const broken of ["nope", null, { prompted: "yes", lastStep: -1, version: 1.5 }]) {
+      expect(deserializeSettings(JSON.stringify({ tutorial: broken })).tutorial).toEqual(
+        DEFAULT_SETTINGS.tutorial,
+      );
+    }
+  });
+
   it("defaults customKeybindings to an empty array", () => {
     expect(deserializeSettings(null).customKeybindings).toEqual([]);
     expect(
@@ -260,6 +270,14 @@ describe("SettingsStore (DB-backed)", () => {
     expect(store.state).toEqual(DEFAULT_SETTINGS);
     const parsed = JSON.parse(stub.store.get(SETTINGS_DB_KEY)!);
     expect(parsed.theme).toBe("auto");
+  });
+
+  it("reset() keeps the tutorial progress", async () => {
+    await store.load();
+    const tutorial = { prompted: true, completed: true, lastStep: 0, version: 1 };
+    store.update("tutorial", tutorial);
+    store.reset();
+    expect(store.state).toEqual({ ...DEFAULT_SETTINGS, tutorial });
   });
 
   it("falls back to defaults if the backend rejects", async () => {

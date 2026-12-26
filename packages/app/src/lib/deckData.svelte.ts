@@ -18,6 +18,14 @@ import { describeBinding } from "./keybindings";
 
 export type { EditSession };
 
+/** Something the user did to the board in this window. Writes by other
+ * processes are not reported. */
+export type BoardEvent =
+  | { type: "cardCreated"; cardId: string }
+  /** Saved with content; the editor may still be open. */
+  | { type: "cardSaved"; cardId: string }
+  | { type: "columnCreated"; columnId: string };
+
 const LAST_DECK_KEY = "jot-deck:last-deck-id";
 /** Shared `settings` key the MCP bridge reads to flag the `active` deck in
  * `list_decks` — a hint for agents, not a default (008-mcp-server.md).
@@ -69,6 +77,11 @@ export class DeckData {
   // Set when a snapshot of currentDeck is committed. Use this — not
   // currentDeck — to drive logic that depends on the column list being ready.
   loadedDeckId = $state<string | null>(null);
+  /** True on the very first launch: no deck exists and none was ever opened.
+   * Deleting every deck later does not make it true again. */
+  isFirstLaunch = false;
+  /** Observer for the tutorial. */
+  onBoardEvent: ((event: BoardEvent) => void) | null = null;
   // Bumped by every deck load; only the latest load may commit its snapshot.
   // Session-only control state — never persisted.
   private deckLoadGeneration = 0;
@@ -99,6 +112,7 @@ export class DeckData {
       this.deckLoadError = null;
       this.decks = await this.db.getAllDecks();
       if (this.decks.length === 0) {
+        this.isFirstLaunch = this.getLastDeckId() === null;
         this.decks = [await this.createOnboardingDeck()];
       }
       if (this.decks.length > 0) {
@@ -587,6 +601,7 @@ export class DeckData {
       this.columns = [...this.columns, col];
       this.cardsByColumn[col.id] = [];
       if (record) this.recordColumnCreate(col.id, generation);
+      this.onBoardEvent?.({ type: "columnCreated", columnId: col.id });
       return col;
     } catch (e) {
       this.error = `Failed to create column: ${e}`;
@@ -609,6 +624,7 @@ export class DeckData {
       // still recorded; the board catches up on the next successful load.
       await this.refreshDeck();
       if (record) this.recordColumnCreate(col.id, generation);
+      this.onBoardEvent?.({ type: "columnCreated", columnId: col.id });
       return col;
     } catch (e) {
       this.error = `Failed to create column: ${e}`;
@@ -651,7 +667,10 @@ export class DeckData {
   async createNewCard(columnId: string, position?: number): Promise<Card | null> {
     const generation = this.history.currentGeneration;
     const card = await this.createCard(columnId, "", position, false);
-    if (card) this.newCardGenerations.set(card.id, generation);
+    if (card) {
+      this.newCardGenerations.set(card.id, generation);
+      this.onBoardEvent?.({ type: "cardCreated", cardId: card.id });
+    }
     return card;
   }
 
@@ -732,6 +751,9 @@ export class DeckData {
           },
           generation,
         );
+      }
+      if (!isBlank(content)) {
+        this.onBoardEvent?.({ type: "cardSaved", cardId: session.cardId });
       }
       return true;
     } catch (e) {
