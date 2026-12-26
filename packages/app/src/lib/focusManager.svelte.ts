@@ -348,6 +348,13 @@ export class FocusManager {
   // Persistence
   // ============================================
 
+  /** A palette can be opened while a deck is loading. It keeps the keys, and the
+   * mode restored meanwhile is the one to return to. */
+  private setBoardMode(mode: PersistedFocusMode) {
+    if (this.focusMode === "command" && this.activePalette) this.previousFocusMode = mode;
+    else this.focusMode = mode;
+  }
+
   /**
    * Switch the deck associated with persisted focus state. Persists state for
    * the previous deck (if any) and loads state for the new deck. After columns
@@ -379,7 +386,7 @@ export class FocusManager {
     this.focusedCardIndex = 0;
     // Park focus on the column until clampToLoadedDeck runs against the
     // freshly loaded column list. The persisted mode is applied there.
-    this.focusMode = "column";
+    this.setBoardMode("column");
     this.onFocusReplaced?.();
   }
 
@@ -391,7 +398,7 @@ export class FocusManager {
     if (this.data.columns.length === 0) {
       this.focusedColumnIndex = 0;
       this.focusedCardIndex = 0;
-      this.focusMode = "column";
+      this.setBoardMode("column");
       this.pendingFocusMode = null;
       return;
     }
@@ -405,11 +412,9 @@ export class FocusManager {
     // there's nothing to focus on.
     const column = this.data.columns[this.focusedColumnIndex];
     const cards = column ? this.data.cardsByColumn[column.id] ?? [] : [];
-    if (this.pendingFocusMode === "card" && cards.length > 0) {
-      this.focusMode = "card";
-    } else {
-      this.focusMode = "column";
-    }
+    this.setBoardMode(
+      this.pendingFocusMode === "card" && cards.length > 0 ? "card" : "column",
+    );
     this.pendingFocusMode = null;
   }
 
