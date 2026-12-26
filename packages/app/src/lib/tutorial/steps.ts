@@ -70,7 +70,8 @@ const CREATE_COLUMN: KeyHint = {
 const ENTER_CARDS: KeyHint = {
   keys: [{ action: "enterCardFocusFirst", modes: ["column"] }],
   label: "Go to the cards",
-  fallback: "click a card",
+  // A click also opens the card's editor.
+  fallback: "click a card, then leave its editor without saving",
 };
 const LEAVE_CARD: KeyHint = {
   keys: [{ action: "exitToColumn", modes: ["card"] }],
@@ -183,6 +184,13 @@ function describeBlocker(
   }
   if (board.mode === "edit") {
     if (step === "saveCard" && board.editingCardId === practiceCardId) return null;
+    if (board.editingCardId !== practiceCardId) {
+      return {
+        body: "This card's editor is open. Leave it without saving to continue; the card stays as it was.",
+        hints: [{ ...discardHint(vim), label: "Leave without saving" }],
+        target: cardTarget(board.editingCardId),
+      };
+    }
     return {
       body: "You are editing a card. Write something and save it, or discard it, to continue.",
       hints: [saveHint(vim), discardHint(vim)],
@@ -234,7 +242,7 @@ function describeExercise(step: StepId, board: BoardSnapshot, progress: StepProg
               { action: "moveUp", modes: ["card"] },
             ],
             label: "Move between cards",
-            fallback: "click another card",
+            fallback: "click another card, then leave its editor without saving",
           },
         ],
         target: cardTarget(board.cardId),

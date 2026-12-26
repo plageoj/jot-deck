@@ -207,4 +207,59 @@ test.describe("Tutorial started by hand", () => {
     await expect(page.locator(".cm-content")).toBeFocused();
     await expect(page.locator(".cm-content")).toHaveText("draft");
   });
+
+  test("a held Enter never reaches the board from the controls", async ({ page }) => {
+    await runCommand(page, "Tutorial");
+    await expect(page.getByRole("button", { name: "Next" })).toBeFocused();
+    // Playwright sends repeats for every further down of a held key.
+    for (let i = 0; i < 6; i++) await page.keyboard.down("Enter");
+    await expect(step(page)).toHaveText("2 / 11");
+    await expect(page.locator(".cm-editor")).toHaveCount(0);
+    await expect(focusedCard(page)).toHaveCount(0);
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Enter");
+    await expect(focusedCard(page)).toHaveCount(1);
+  });
+
+  test("a paste at the controls does not create a card", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(() => navigator.clipboard.writeText("pasted text"));
+    await page.keyboard.press("j");
+    await expect(focusedCard(page)).toHaveCount(1);
+    await runCommand(page, "Tutorial");
+    await expect(page.getByRole("button", { name: "Next" })).toBeFocused();
+    const count = await page.locator(".card").count();
+    await page.keyboard.press("Control+v");
+    await page.waitForTimeout(300);
+    await expect(page.locator(".card")).toHaveCount(count);
+
+    // The same paste on the board does.
+    await page.keyboard.press("Enter");
+    await expect(step(page)).toHaveText("2 / 11");
+    await page.keyboard.press("Control+v");
+    await expect(page.locator(".card")).toHaveCount(count + 1);
+  });
+
+  test("asking for it again focuses the controls of the running one", async ({ page }) => {
+    await runCommand(page, "Tutorial");
+    await leaveWelcome(page);
+    const skip = page.getByRole("button", { name: "Skip step" });
+    const again = [
+      () => runCommand(page, "Tutorial"),
+      async () => {
+        await page.keyboard.press("?");
+        await page.getByRole("button", { name: "Take the tutorial" }).click();
+      },
+      async () => {
+        await page.keyboard.press("Control+,");
+        await page.getByRole("button", { name: "Start tutorial" }).click();
+      },
+    ];
+    for (const ask of again) {
+      await expect(skip).not.toBeFocused();
+      await ask();
+      await expect(skip).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+    }
+  });
 });

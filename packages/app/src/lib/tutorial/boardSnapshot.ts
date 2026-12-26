@@ -15,6 +15,8 @@ export interface BoardSnapshot {
   cardId: string | null;
   editingCardId: string | null;
   deckHasCards: boolean;
+  /** Changes identity with every (re)load of the board, whatever it brought. */
+  revision: unknown;
 }
 
 /**
@@ -40,5 +42,6 @@ export function takeBoardSnapshot(data: DeckData, focus: FocusManager): BoardSna
     cardId: mode === "column" ? null : (cards[focus.focusedCardIndex]?.id ?? null),
     editingCardId: focus.editingCardId,
     deckHasCards: columns.some((c) => (data.cardsByColumn[c.id] ?? []).length > 0),
+    revision: data.columns,
   };
 }

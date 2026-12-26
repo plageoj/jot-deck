@@ -11,6 +11,7 @@ const BOARD: BoardSnapshot = {
   cardId: null,
   editingCardId: null,
   deckHasCards: true,
+  revision: null,
 };
 const PROGRESS: StepProgress = {
   practiceCardId: null,
@@ -60,8 +61,21 @@ describe("describeStep", () => {
     expect(view("moveColumns", { deckId: null }).body).toMatch(/Open or create a deck/);
     expect(actions(view("moveColumns", empty))).toEqual(["createColumn"]);
     expect(actions(view("manageColumns", empty))).toEqual(["createColumn"]);
-    expect(actions(view("leaveCard", editing))).toEqual(["Ctrl+Enter", "Escape"]);
-    expect(actions(view("leaveCard", editing, { vim: true }))).toEqual(["Ctrl+Enter", ":wq", ":q"]);
+    expect(actions(view("leaveCard", editing, PRACTICE))).toEqual(["Ctrl+Enter", "Escape"]);
+    expect(actions(view("leaveCard", editing, { ...PRACTICE, vim: true }))).toEqual([
+      "Ctrl+Enter",
+      ":wq",
+      ":q",
+    ]);
+  });
+
+  it("never asks to write in a card that is not the practice card", () => {
+    for (const { id, handsOn } of TUTORIAL_STEPS) {
+      if (!handsOn) continue;
+      const v = view(id, editing, { practiceCardId: "2", practiceCardPresent: true });
+      expect(actions(v)).toEqual(["Escape"]);
+      expect(v.body).toMatch(/without saving/);
+    }
   });
 
   it("makes the movement steps possible on a small deck", () => {

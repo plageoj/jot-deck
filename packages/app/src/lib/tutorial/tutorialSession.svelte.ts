@@ -22,7 +22,7 @@ function sameList(a: string[], b: string[]): boolean {
  * keys, so remapped keys, the mouse and Vim mode all count.
  *
  * Focus also moves without the user moving it: creating, deleting, reordering
- * and external writes first change the lists, then put focus where it belongs.
+ * and external writes first change the board, then put focus where it belongs.
  * Those changes, and the ones a deck switch makes, complete nothing.
  */
 export class TutorialSession {
@@ -39,7 +39,7 @@ export class TutorialSession {
   private practiceCardWritten = false;
   private practiceCardSaved = false;
   private previous: BoardSnapshot | null = null;
-  /** The lists changed since the last input, so focus may still be put in place. */
+  /** The board changed since the last input, so focus may still be put in place. */
   private settling = false;
   private readonly options: TutorialSessionOptions;
 
@@ -127,13 +127,16 @@ export class TutorialSession {
       return;
     }
     if (!previous) return;
-    if (this.listsChanged(previous, board)) this.settling = true;
+    if (this.boardChanged(previous, board)) this.settling = true;
     if (this.isCompletedBy(previous, board)) this.next();
   }
 
-  private listsChanged(previous: BoardSnapshot, board: BoardSnapshot): boolean {
+  /** Any reload counts, even one that left the focused column as it was:
+   * focus is put back in place after each. A card appended locally does not
+   * come with a reload. */
+  private boardChanged(previous: BoardSnapshot, board: BoardSnapshot): boolean {
     return (
-      !sameList(previous.columnIds, board.columnIds) ||
+      previous.revision !== board.revision ||
       (previous.columnId === board.columnId && !sameList(previous.cardIds, board.cardIds))
     );
   }

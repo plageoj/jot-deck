@@ -174,6 +174,8 @@
   /** Asked for by the user, or offered on the very first launch. */
   async function openTutorial(entry: "firstLaunch" | "manual") {
     if (tutorialEntry) {
+      // The dialog this was asked from still holds focus until it unmounts.
+      await tick();
       tutorialRef?.focusControls();
       return;
     }

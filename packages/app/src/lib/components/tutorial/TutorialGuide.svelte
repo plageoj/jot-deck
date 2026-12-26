@@ -6,6 +6,7 @@
   import { formatBinding } from "#lib/keybindings.ts";
   import { settingsStore } from "#lib/settings.svelte.ts";
   import { takeBoardSnapshot } from "#lib/tutorial/boardSnapshot.ts";
+  import { swallowRepeats } from "#lib/tutorial/heldKey.ts";
   import { measureTarget, placeCoachmark, type Box } from "#lib/tutorial/layout.ts";
   import { describeStep, TUTORIAL_STEPS, type KeyRef } from "#lib/tutorial/steps.ts";
   import { TutorialSession } from "#lib/tutorial/tutorialSession.svelte.ts";
@@ -54,6 +55,7 @@
       cardId: null,
       editingCardId: null,
       deckHasCards: false,
+      revision: null,
     },
   );
 
@@ -192,11 +194,21 @@
         break;
       case "Enter":
       case " ":
-        // The focused button handles it natively; a held key must not run
-        // through the steps.
+        // The focused button handles it natively. A key held since before the
+        // coachmark took focus must not run through the steps.
         if (event.repeat) event.preventDefault();
         break;
     }
+  }
+
+  /** Sees keys first, wherever they go: a button may close the UI it is in. */
+  function handleOwnKey(event: KeyboardEvent) {
+    if (confirmingExit || coachmark?.contains(document.activeElement)) swallowRepeats(event);
+  }
+
+  /** Like keys, a paste does not reach the board from the controls. */
+  function handlePaste(event: ClipboardEvent) {
+    if (coachmark?.contains(document.activeElement)) event.stopImmediatePropagation();
   }
 
   /** Past either end, Tab wraps around while reading and goes back to the board
@@ -268,6 +280,8 @@
     // Only notes that input happened, before the board acts on it.
     const beginInput = () => session.beginInput();
     for (const type of INPUT_EVENTS) window.addEventListener(type, beginInput, true);
+    window.addEventListener("keydown", handleOwnKey, true);
+    window.addEventListener("paste", handlePaste, true);
     let frame = 0;
     const follow = () => {
       updatePosition();
@@ -278,6 +292,8 @@
       data.onBoardEvent = null;
       window.removeEventListener("keydown", handleBoardTab);
       for (const type of INPUT_EVENTS) window.removeEventListener(type, beginInput, true);
+      window.removeEventListener("keydown", handleOwnKey, true);
+      window.removeEventListener("paste", handlePaste, true);
       cancelAnimationFrame(frame);
     };
   });

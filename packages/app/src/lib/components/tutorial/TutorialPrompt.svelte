@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { swallowRepeats } from "#lib/tutorial/heldKey.ts";
 
   interface Props {
     title: string;
@@ -37,7 +38,10 @@
   aria-labelledby="tutorial-prompt-title"
   aria-describedby="tutorial-prompt-message"
   onclose={onDismiss}
-  onkeydown={(event) => event.stopPropagation()}
+  onkeydown={(event) => {
+    event.stopPropagation();
+    swallowRepeats(event);
+  }}
 >
   <div class="prompt-panel">
     <h2 id="tutorial-prompt-title">{title}</h2>

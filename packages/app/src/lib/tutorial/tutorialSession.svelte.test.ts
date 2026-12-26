@@ -138,6 +138,26 @@ describe("TutorialSession movement steps", () => {
     expect(session.stepId).toBe("manageColumns");
   });
 
+  it("does not take an external write to another column for stepping out", async () => {
+    const board = await threeColumnBoard();
+    board.focus.focusMode = "card";
+    const { session, act } = watch(board, "leaveCard");
+    session.beginInput();
+    boardState.cardsByColumn.set("col-1", [
+      makeCard("c-1-a", "col-1"),
+      makeCard("external", "col-1"),
+    ]);
+    await board.data.refreshDeck();
+    flushSync();
+    board.focus.clampToLoadedDeck();
+    flushSync();
+    expect(board.focus.focusMode).toBe("column");
+    expect(session.stepId).toBe("leaveCard");
+    await act("enterCardFocusFirst");
+    await act("exitToColumn");
+    expect(session.stepId).toBe("manageColumns");
+  });
+
   it("waits while a palette is open and counts a move made with it", async () => {
     const board = await threeColumnBoard();
     board.focus.focusMode = "column";
