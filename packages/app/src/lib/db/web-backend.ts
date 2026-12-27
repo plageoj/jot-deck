@@ -3,6 +3,7 @@
  * forwards the calls.
  */
 
+import type { Card } from "../types";
 import { isWebDemo } from "../webDemo";
 import {
   OPERATIONS,
@@ -13,7 +14,8 @@ import {
   type TabState,
   type WorkerInput,
 } from "./db-protocol";
-import type { DatabaseBackend } from "./types";
+import { registerEditLockHolders, type EditLockHolders } from "./edit-lock-holders";
+import type { DatabaseBackend, ReplaceContentResult } from "./types";
 import { webDatabaseStatus } from "./web-database-status.svelte";
 import { WorkerClient } from "./worker-client";
 
@@ -121,10 +123,22 @@ export async function openWebBackend(): Promise<DatabaseBackend> {
     navigator.storage.persist().catch(() => {});
   }
   return {
-    ...createWebBackend((command) => client.send(command)),
+    ...createWebBackend((command) => client.send(command), await findLockHolders()),
     watchChanges: changes.watch,
     isTemporary: () => !webDatabaseStatus.current?.persistent,
   };
+}
+
+/** Without them, the edit locks of closed tabs last until their lease ends. */
+async function findLockHolders(): Promise<EditLockHolders | undefined> {
+  // A database in memory has no other tabs.
+  if (!webDatabaseStatus.current?.persistent) return undefined;
+  try {
+    return await registerEditLockHolders(navigator.locks);
+  } catch (error) {
+    console.warn("[db] Failed to register this tab as a lock holder:", error);
+    return undefined;
+  }
 }
 
 /** A call that took this long waited for a leader that did not answer. */
@@ -160,6 +174,53 @@ async function callWithCardLock(
   }
 }
 
+/** Release the edit lock of a card if the tab holding it is gone. Returns
+ * whether it did. Naming the holder spares a lock taken in the meantime. */
+async function releaseLeftLock(
+  call: Call,
+  holders: EditLockHolders,
+  cardId: unknown,
+): Promise<boolean> {
+  try {
+    const { locked_by } = (await call("getCard", [cardId])) as Card;
+    if (!locked_by || !(await holders.isGone(locked_by))) return false;
+    await call("releaseCardLock", [cardId, locked_by]);
+    return true;
+  } catch (error) {
+    console.warn("[db] Failed to release the lock of a closed tab:", error);
+    return false;
+  }
+}
+
+/** Repeat an operation that a lock of a closed tab got in the way of. */
+function ignoringLeftLocks(
+  call: Call,
+  holders: EditLockHolders,
+): Partial<Record<OperationName, (...args: unknown[]) => Promise<unknown>>> {
+  const retryIf =
+    (operation: OperationName, isLocked: (result: unknown) => boolean) =>
+    async (...args: unknown[]) => {
+      const result = await call(operation, args);
+      if (!isLocked(result) || !(await releaseLeftLock(call, holders, args[0]))) return result;
+      return call(operation, args);
+    };
+  return {
+    acquireCardLock: async (...args) => {
+      try {
+        return await call("acquireCardLock", args);
+      } catch (error) {
+        if (!(await releaseLeftLock(call, holders, args[0]))) throw error;
+        return call("acquireCardLock", args);
+      }
+    },
+    replaceCardContent: retryIf(
+      "replaceCardContent",
+      (result) => (result as ReplaceContentResult).status === "locked",
+    ),
+    deleteCardUnlessLocked: retryIf("deleteCardUnlessLocked", (result) => result === "locked"),
+  };
+}
+
 // Reporters are child processes speaking over stdio (007-reporter-protocol.md),
 // which the browser cannot spawn.
 function rejectReporterWrite(): Promise<never> {
@@ -172,9 +233,11 @@ function rejectActivityWrite(): Promise<never> {
   return Promise.reject(new Error("External changes are only recorded in the desktop app."));
 }
 
-/** Build a backend that answers every SQL operation through `send`. */
+/** Build a backend that answers every SQL operation through `send`. `holders`
+ * is for a database shared with other tabs. */
 export function createWebBackend(
   send: (command: DatabaseCommand) => Promise<unknown>,
+  holders?: EditLockHolders,
 ): DatabaseBackend {
   const call: Call = (operation, args) => send({ type: "call", operation, args });
   const operations = Object.fromEntries(
@@ -186,9 +249,11 @@ export function createWebBackend(
   for (const operation of LOCKED_CARD_OPERATIONS) {
     operations[operation] = (...args) => callWithCardLock(call, operation, args);
   }
+  if (holders) Object.assign(operations, ignoringLeftLocks(call, holders));
 
   return {
     ...(operations as unknown as Pick<DatabaseBackend, OperationName>),
+    ...(holders && { createLockHolder: holders.create }),
     // The browser has no bundled bridge binary or real filesystem paths, so it
     // cannot produce a runnable config.
     generateMcpConfig: async () => null,

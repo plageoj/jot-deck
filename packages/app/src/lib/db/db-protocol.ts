@@ -23,7 +23,8 @@ type NonSqlMethod =
   | "restoreChanges"
   | "applyRestoreSteps"
   | "watchChanges"
-  | "isTemporary";
+  | "isTemporary"
+  | "createLockHolder";
 
 export type OperationName = Exclude<keyof DatabaseBackend, NonSqlMethod>;
 

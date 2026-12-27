@@ -99,6 +99,26 @@ test("refuses to edit a card that is open in another tab", async ({ context }) =
   await expect(second.locator(".cm-editor")).toHaveCount(0);
 });
 
+test("edits a card at once whose editor was open in a tab that is gone", async ({ context }) => {
+  const first = await openTab(context);
+  const second = await openTab(context);
+  const edit = async (page: Page) => {
+    await page.bringToFront();
+    await page.locator(".card").first().click();
+    await page.keyboard.press("i");
+    await expect(page.locator(".cm-editor")).toBeVisible();
+  };
+  await edit(first);
+  await first.reload();
+  await expect(first.locator(".card").first()).toBeVisible();
+  await edit(first);
+  await first.close();
+  await edit(second);
+  await typeInEditor(second, "from the tab that is left ");
+  await saveAndExitEditor(second);
+  await expect(second.locator(".card").first()).toContainText("from the tab that is left");
+});
+
 test("neither loses nor repeats writes when the leading tab closes", async ({ context }) => {
   const count = 120;
   const leaders = [await openTab(context), await openTab(context)];
