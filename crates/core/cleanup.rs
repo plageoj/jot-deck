@@ -70,8 +70,8 @@ pub fn cleanup_with_threshold(conn: &mut Connection, threshold: &str) -> Result<
 
 /// 削除済みの Column に残った未削除の Card を、Column と一緒に削除された状態にする。
 /// 古い版はこの状態を作ることがあり、Card は盤面にもゴミ箱にも出ない。Column を
-/// 復元すれば戻せるようになる。Column の保持期間が過ぎていても復元できるよう、
-/// どちらも今削除されたものとして扱う
+/// 復元すれば戻せるようになる。Column の保持期間が過ぎていても復元でき、復元で
+/// 戻る Card が先に消えないよう、連動削除済みの Card も含めて今削除されたものとして扱う
 fn rescue_hidden_cards(conn: &Connection) -> Result<()> {
     let now = Utc::now().to_rfc3339();
     conn.execute(
@@ -81,7 +81,8 @@ fn rescue_hidden_cards(conn: &Connection) -> Result<()> {
     )?;
     conn.execute(
         "UPDATE cards SET deleted_at = ?1, deleted_with_column = 1, updated_at = ?1
-         WHERE deleted_at IS NULL AND column_id IN (SELECT id FROM columns WHERE deleted_at IS NOT NULL)",
+         WHERE (deleted_at IS NULL OR deleted_with_column = 1)
+           AND column_id IN (SELECT id FROM columns WHERE deleted_at = ?1)",
         params![now],
     )?;
     Ok(())
@@ -260,19 +261,26 @@ mod tests {
             )
             .unwrap()
         });
-        let live = card::create(
-            &conn,
-            NewCard {
-                column_id: holding.id.clone(),
-                content: "Live".to_string(),
-            },
-        )
-        .unwrap();
+        let [live, cascaded, trashed_before] = ["Live", "Cascaded", "Trashed before"].map(|content| {
+            card::create(
+                &conn,
+                NewCard {
+                    column_id: holding.id.clone(),
+                    content: content.to_string(),
+                },
+            )
+            .unwrap()
+        });
         // The repository refuses to leave a live card in a deleted column, so
         // write the state an older version could leave behind directly.
         let old_date = (Utc::now() - Duration::days(31)).to_rfc3339();
         conn.execute("UPDATE columns SET deleted_at = ?1", params![old_date])
             .unwrap();
+        conn.execute(
+            "UPDATE cards SET deleted_at = ?1, deleted_with_column = (id = ?2) WHERE id <> ?3",
+            params![old_date, cascaded.id, live.id],
+        )
+        .unwrap();
 
         let result = cleanup_old_deleted(&mut conn).unwrap();
         assert_eq!(result.deleted_columns, 1);
@@ -290,6 +298,9 @@ mod tests {
         let restored = card::get_by_id(&conn, &live.id).unwrap();
         assert!(restored.deleted_at.is_none());
         assert_eq!(restored.content, "Live");
+        // The column comes back whole, without what was trashed on its own.
+        assert!(card::get_by_id(&conn, &cascaded.id).unwrap().deleted_at.is_none());
+        assert!(card::get_by_id(&conn, &trashed_before.id).is_err());
     }
 
     #[test]

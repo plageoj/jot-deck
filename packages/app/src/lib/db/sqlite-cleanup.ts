@@ -31,8 +31,8 @@ export function deleteExpired(db: Database, now = new Date()): void {
 /**
  * Older versions could leave a live card in a trashed column, where neither the
  * board nor the trash shows it. Trash it with its column, so that restoring the
- * column brings it back. Both count as deleted now: the column may be about to
- * expire, or have expired already, and its cards with it.
+ * column brings it back. The column and all that comes back with it count as
+ * deleted now, because they may be about to expire, or have expired already.
  */
 function rescueHiddenCards(db: Database, now: string): void {
   db.exec({
@@ -43,8 +43,8 @@ function rescueHiddenCards(db: Database, now: string): void {
   });
   db.exec({
     sql: `UPDATE cards SET deleted_at = ?1, deleted_with_column = 1, updated_at = ?1
-          WHERE deleted_at IS NULL
-            AND column_id IN (SELECT id FROM columns WHERE deleted_at IS NOT NULL)`,
+          WHERE (deleted_at IS NULL OR deleted_with_column = 1)
+            AND column_id IN (SELECT id FROM columns WHERE deleted_at = ?1)`,
     bind: [now],
   });
 }

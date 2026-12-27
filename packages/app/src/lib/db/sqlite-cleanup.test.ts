@@ -39,6 +39,8 @@ it("deletes trashed cards after 30 days, with tags nothing else uses", () => {
 it("makes a live card in an expired column restorable, and deletes the rest", () => {
   // Older versions could put a card into a deleted column.
   const card = addCard(columns[0], "alive");
+  addCard(columns[0], "deleted with the column");
+  executor.execute("deleteCard", [addCard(columns[0], "deleted before").id]);
   for (const column of columns) executor.execute("deleteColumn", [column.id]);
   db.exec({ sql: "UPDATE cards SET deleted_at = NULL WHERE id = ?", bind: [card.id] });
   deleteExpired(db, inDays(31));
@@ -48,8 +50,9 @@ it("makes a live card in an expired column restorable, and deletes the rest", ()
   expect(names("SELECT name FROM columns")).toEqual(["A"]);
 
   executor.execute("restoreColumn", [columns[0].id]);
-  expect(executor.execute("getCardsByColumn", [columns[0].id])).toMatchObject([
-    { content: "alive" },
+  expect(names("SELECT content FROM cards WHERE deleted_at IS NULL ORDER BY content")).toEqual([
+    "alive",
+    "deleted with the column",
   ]);
 });
 
