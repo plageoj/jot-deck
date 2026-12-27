@@ -215,7 +215,7 @@ jobs:
             dir="$work/$tag"
 
             # Move bundles + signatures onto the live preview release. Filenames
-            # embed the version so platforms never collide; --clobber makes
+            # differ per platform so they never collide; --clobber makes
             # retries idempotent.
             find "$dir" -type f ! -name 'latest.json' -print0 \
               | xargs -0 -r gh release upload "$LIVE_TAG" --repo "$REPO" --clobber
@@ -268,8 +268,10 @@ jobs:
 
       - name: Delete stale bundles from prior preview builds
         # Runs on every green-prepare run, including partial build failures, so
-        # leftover bundles never accumulate. Bundle filenames embed the version;
-        # two versions are protected from deletion:
+        # leftover bundles never accumulate. Only names that embed a version can
+        # be stale: the macOS updater bundle (.app.tar.gz and its .sig) has none,
+        # so each build overwrites it and it is always the one being served.
+        # Two versions are protected from deletion:
         #   - VERSION: the version this run built (may be only partial)
         #   - the version the live latest-preview.json still points at
         # so we never delete the bundles installed clients are updating from.
@@ -287,8 +289,8 @@ jobs:
             --repo "$REPO" \
             --json assets --jq '.assets[].name' \
           | while IFS= read -r asset; do
+              [[ "$asset" =~ [0-9]+\.[0-9]+\.[0-9]+-[0-9]+ ]] || continue
               case "$asset" in
-                "$MANIFEST_NAME") continue ;;
                 *"$VERSION"*) continue ;;
               esac
               if [ -n "$LIVE_VERSION" ]; then
