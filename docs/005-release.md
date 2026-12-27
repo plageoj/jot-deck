@@ -31,6 +31,8 @@ Preview の差分は `packages/app/src-tauri/tauri.conf.preview.json` で上書�
 
 **1 プラットフォームでも失敗したら公開しない。** Preview は直近の完全なビルドを配信し続ける。
 
+Preview のビルドが一部だけ失敗したときは、その実行の「Re-run failed jobs」で失敗したプラットフォームだけをやり直せる。成功した分の staging は公開が済むまで残す。その間に別の実行が staging を置き換えていたら、版の混ざったものを公開しないよう `assemble` が失敗するので、最新の実行をやり直す。
+
 ### バンドル
 
 | OS | フォーマット |

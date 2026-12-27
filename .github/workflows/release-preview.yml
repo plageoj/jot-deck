@@ -153,9 +153,13 @@ jobs:
   assemble:
     name: Assemble preview release & clean stale assets
     needs: [prepare, build]
-    # Run even when one platform build failed, so leftover staging drafts are
-    # always cleaned up. Each step guards itself so a partial build can never
-    # corrupt the live updater manifest. Requires prepare's version string.
+    # Run even when one platform build failed, so stale bundles are always cleaned
+    # up. Each step guards itself so a partial build can never corrupt the live
+    # updater manifest. Requires prepare's version string.
+    #
+    # After a partial failure, "Re-run failed jobs" rebuilds only the platforms
+    # that failed and then runs this job again, which picks up the finished
+    # platforms from their staging releases.
     if: always() && needs.prepare.result == 'success'
     permissions:
       contents: write # promotes staging assets to the preview release via gh
@@ -169,6 +173,7 @@ jobs:
       STAGING_TAGS: 'preview-staging-macos preview-staging-linux preview-staging-windows'
     steps:
       - name: Promote staged bundles & merge updater manifest
+        id: promote
         # Only when EVERY platform built. On a partial failure we skip this so
         # the prior preview bundles + latest-preview.json keep serving the last
         # fully-good build. --clobber overwrites atomically, so installed Preview
@@ -178,6 +183,25 @@ jobs:
           set -euo pipefail
           work=$(mktemp -d)
           NOTES="Rolling preview build from commit $GITHUB_SHA. Production data is unaffected — preview installs as a separate app."
+
+          # Pull every asset from the staging drafts (bundles, .sig, latest.json),
+          # and check them all before touching the live release. When only the
+          # failed platforms were re-run, another run may have replaced or deleted
+          # the other platforms' staging in the meantime, and builds of different
+          # commits must never be published together.
+          for tag in $STAGING_TAGS; do
+            dir="$work/$tag"
+            mkdir -p "$dir"
+            if ! gh release download "$tag" --repo "$REPO" --dir "$dir"; then
+              echo "::error::Could not download $tag. If another run has removed it, use the newest run instead."
+              exit 1
+            fi
+            staged=$(jq -r '.version' "$dir/latest.json")
+            if [ "$staged" != "$VERSION" ]; then
+              echo "::error::$tag holds $staged, not $VERSION: another run has replaced it. Use the newest run instead."
+              exit 1
+            fi
+          done
 
           # Ensure the live rolling `preview` release exists to receive assets.
           if ! gh release view "$LIVE_TAG" --repo "$REPO" >/dev/null 2>&1; then
@@ -189,9 +213,6 @@ jobs:
           norm_manifests=()
           for tag in $STAGING_TAGS; do
             dir="$work/$tag"
-            mkdir -p "$dir"
-            # Pull every asset from the staging draft (bundles, .sig, latest.json).
-            gh release download "$tag" --repo "$REPO" --dir "$dir"
 
             # Move bundles + signatures onto the live preview release. Filenames
             # embed the version so platforms never collide; --clobber makes
@@ -235,9 +256,10 @@ jobs:
             -f ref="refs/tags/$LIVE_TAG" -f sha="$GITHUB_SHA"
 
       - name: Delete staging releases
-        # Always run — even on partial build failure — so throwaway drafts never
-        # accumulate. Draft deletion removes no git tag.
-        if: always()
+        # Only once promoted: until then the drafts are what lets a re-run build
+        # just the failed platforms. They cannot accumulate, because the tags are
+        # fixed and each build resets its own. Draft deletion removes no git tag.
+        if: steps.promote.outcome == 'success'
         run: |
           set -euo pipefail
           for tag in $STAGING_TAGS; do
