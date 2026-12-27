@@ -182,6 +182,10 @@ export interface DatabaseBackend {
   /** Whether the data is gone after a reload. Optional: it is not if left out. */
   isTemporary?(): boolean;
 
+  /** A name to hold an edit lock under, by which the backend can tell when its
+   * holder is gone. Optional: any unique name will do if left out. */
+  createLockHolder?(): string;
+
   /** Call `listener` when another client changed the data. Returns how to stop.
    * Changes made since the backend was opened are reported at once. Optional:
    * the desktop app is told through Tauri events instead. */

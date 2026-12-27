@@ -17,6 +17,7 @@ type CardLockBackend = Pick<
   | "updateCardContentCasAndRelease"
   | "releaseCardLock"
   | "discardEmptyCard"
+  | "createLockHolder"
 >;
 
 interface CardEditSessionsOptions {
@@ -52,8 +53,9 @@ export class CardEditSessions {
   async start(cardId: string): Promise<EditSession> {
     const existing = this.sessions.get(cardId);
     if (existing) return existing;
-    const owner = `gui:${crypto.randomUUID()}`;
-    const locked = await this.options.getBackend().acquireCardLock(cardId, owner);
+    const backend = this.options.getBackend();
+    const owner = backend.createLockHolder?.() ?? `gui:${crypto.randomUUID()}`;
+    const locked = await backend.acquireCardLock(cardId, owner);
     const session = { cardId, owner, expectedUpdatedAt: locked.updated_at };
     this.sessions.set(cardId, session);
     this.storedContents.set(session, locked.content);

@@ -31,6 +31,8 @@ pub fn cleanup_with_threshold(conn: &mut Connection, threshold: &str) -> Result<
     let tx = conn.transaction()?;
     let mut result = CleanupResult::default();
 
+    rescue_hidden_cards(&tx)?;
+
     // 1. 削除対象の Card に関連するタグの関連を削除
     tx.execute(
         "DELETE FROM card_tags WHERE card_id IN (SELECT id FROM cards WHERE deleted_at IS NOT NULL AND deleted_at < ?1)",
@@ -64,6 +66,26 @@ pub fn cleanup_with_threshold(conn: &mut Connection, threshold: &str) -> Result<
 
     tx.commit()?;
     Ok(result)
+}
+
+/// 削除済みの Column に残った未削除の Card を、Column と一緒に削除された状態にする。
+/// 古い版はこの状態を作ることがあり、Card は盤面にもゴミ箱にも出ない。Column を
+/// 復元すれば戻せるようになる。Column の保持期間が過ぎていても復元でき、復元で
+/// 戻る Card が先に消えないよう、連動削除済みの Card も含めて今削除されたものとして扱う
+fn rescue_hidden_cards(conn: &Connection) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE columns SET deleted_at = ?1, updated_at = ?1
+         WHERE deleted_at IS NOT NULL AND id IN (SELECT column_id FROM cards WHERE deleted_at IS NULL)",
+        params![now],
+    )?;
+    conn.execute(
+        "UPDATE cards SET deleted_at = ?1, deleted_with_column = 1, updated_at = ?1
+         WHERE (deleted_at IS NULL OR deleted_with_column = 1)
+           AND column_id IN (SELECT id FROM columns WHERE deleted_at = ?1)",
+        params![now],
+    )?;
+    Ok(())
 }
 
 /// 全 Deck の物理削除バッチを実行
@@ -219,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cleanup_skips_columns_that_still_hold_a_card() {
+    fn test_cleanup_makes_cards_hidden_in_a_deleted_column_restorable() {
         let mut conn = create_in_memory().unwrap();
         let d = deck::create(
             &conn,
@@ -239,25 +261,85 @@ mod tests {
             )
             .unwrap()
         });
-        let live = card::create(
-            &conn,
-            NewCard {
-                column_id: holding.id.clone(),
-                content: "Live".to_string(),
-            },
-        )
-        .unwrap();
+        let [live, cascaded, trashed_before] = ["Live", "Cascaded", "Trashed before"].map(|content| {
+            card::create(
+                &conn,
+                NewCard {
+                    column_id: holding.id.clone(),
+                    content: content.to_string(),
+                },
+            )
+            .unwrap()
+        });
         // The repository refuses to leave a live card in a deleted column, so
         // write the state an older version could leave behind directly.
         let old_date = (Utc::now() - Duration::days(31)).to_rfc3339();
         conn.execute("UPDATE columns SET deleted_at = ?1", params![old_date])
             .unwrap();
+        conn.execute(
+            "UPDATE cards SET deleted_at = ?1, deleted_with_column = (id = ?2) WHERE id <> ?3",
+            params![old_date, cascaded.id, live.id],
+        )
+        .unwrap();
 
         let result = cleanup_old_deleted(&mut conn).unwrap();
         assert_eq!(result.deleted_columns, 1);
         assert!(column::get_by_id(&conn, &empty.id).is_err());
-        assert!(column::get_by_id(&conn, &holding.id).is_ok());
-        assert!(card::get_by_id(&conn, &live.id).is_ok());
+        // Listed in the trash again, although the column had expired.
+        let trashed = column::get_deleted(&conn, &d.id).unwrap();
+        assert_eq!(trashed.iter().map(|c| &c.id).collect::<Vec<_>>(), [&holding.id]);
+        assert!(card::get_by_id(&conn, &live.id).unwrap().deleted_with_column);
+        // Settled: the next run leaves the retention period alone.
+        cleanup_old_deleted(&mut conn).unwrap();
+        let again = column::get_deleted(&conn, &d.id).unwrap();
+        assert_eq!(again[0].deleted_at, trashed[0].deleted_at);
+
+        column::restore(&conn, &holding.id).unwrap();
+        let restored = card::get_by_id(&conn, &live.id).unwrap();
+        assert!(restored.deleted_at.is_none());
+        assert_eq!(restored.content, "Live");
+        // The column comes back whole, without what was trashed on its own.
+        assert!(card::get_by_id(&conn, &cascaded.id).unwrap().deleted_at.is_none());
+        assert!(card::get_by_id(&conn, &trashed_before.id).is_err());
+    }
+
+    #[test]
+    fn test_cleanup_skips_columns_that_still_hold_a_card() {
+        let mut conn = create_in_memory().unwrap();
+        let d = deck::create(
+            &conn,
+            NewDeck {
+                name: "Test".to_string(),
+                sort_order: SortOrder::default(),
+            },
+        )
+        .unwrap();
+        let col = column::create(
+            &conn,
+            NewColumn {
+                deck_id: d.id.clone(),
+                name: "Col".to_string(),
+            },
+        )
+        .unwrap();
+        let c = card::create(
+            &conn,
+            NewCard {
+                column_id: col.id.clone(),
+                content: "Deleted later than its column".to_string(),
+            },
+        )
+        .unwrap();
+        card::soft_delete(&conn, &c.id).unwrap();
+        conn.execute(
+            "UPDATE columns SET deleted_at = ?1",
+            params![(Utc::now() - Duration::days(31)).to_rfc3339()],
+        )
+        .unwrap();
+
+        let result = cleanup_old_deleted(&mut conn).unwrap();
+        assert_eq!(result.deleted_columns, 0);
+        assert!(card::get_by_id(&conn, &c.id).is_ok());
     }
 
     #[test]
